@@ -28,6 +28,40 @@ else ()
     set(EMBREE_BUILD_DIR "build")
 endif ()
 
+set(RA_UNITY_DESKTOP_BUILD ON)
+if (IOS_DETECTED OR ANDROID)
+    set(RA_UNITY_DESKTOP_BUILD OFF)
+endif ()
+
+set(RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT ON)
+if (APPLE AND NOT IOS_DETECTED)
+    if (CMAKE_OSX_ARCHITECTURES)
+        set(RA_UNITY_OSX_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}")
+    elseif (CMAKE_HOST_SYSTEM_PROCESSOR)
+        set(RA_UNITY_OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+    else ()
+        set(RA_UNITY_OSX_ARCHITECTURES "")
+    endif ()
+
+    if (RA_UNITY_OSX_ARCHITECTURES MATCHES "(^|;)arm64($|;)")
+        set(RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT OFF)
+    endif ()
+endif ()
+
+option(RA_UNITY_ENABLE_REVERB_BAKING
+       "Build Unity reverb baking support backed by Embree/geometrical acoustics."
+       ${RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT})
+
+if (NOT RA_UNITY_ENABLE_REVERB_BAKING)
+    message(STATUS "Unity reverb baking support disabled for this build.")
+endif ()
+
+if (BUILD_GEOMETRICAL_ACOUSTICS_TESTS AND NOT RA_UNITY_ENABLE_REVERB_BAKING)
+    message(FATAL_ERROR
+            "GEOMETRICAL_ACOUSTICS_TESTS require Unity reverb baking support. "
+            "Re-enable RA_UNITY_ENABLE_REVERB_BAKING or use an x86_64 build.")
+endif ()
+
 set(LIBOGG_DIR "${PROJECT_SOURCE_DIR}/third_party/${THIRD_PARTY_INSTALL_DIR}" CACHE PATH "Path to libOgg installation")
 set(LIBOGG_INCLUDE_DIR "${LIBOGG_DIR}/include")
 set(LIBVORBIS_DIR "${PROJECT_SOURCE_DIR}/third_party/${THIRD_PARTY_INSTALL_DIR}" CACHE PATH "Path to libVorbis installation")
@@ -57,8 +91,12 @@ endif ()
 # ../third_party/embree/build are manually added to the "${TARGET}" target.
 set(EMBREE_LIB_DIR "${LIBEMBREE_DIR}/${EMBREE_BUILD_DIR}")
 
-if (NOT (IOS_DETECTED OR ANDROID))
-    file(GLOB EXTERN_LIBS ABSOLUTE ${OGG_VORBIS_LIBRARY_IMPORTS} "${EMBREE_LIB_DIR}/*${STATIC_LIB_EXT}")
+if (RA_UNITY_DESKTOP_BUILD)
+    set(EXTERN_LIBS ${OGG_VORBIS_LIBRARY_IMPORTS})
+    if (RA_UNITY_ENABLE_REVERB_BAKING)
+        file(GLOB RA_UNITY_EMBREE_LIBS ABSOLUTE "${EMBREE_LIB_DIR}/*${STATIC_LIB_EXT}")
+        list(APPEND EXTERN_LIBS ${RA_UNITY_EMBREE_LIBS})
+    endif ()
 endif ()
 
 foreach (EXTERN_LIB ${EXTERN_LIBS})
@@ -105,56 +143,60 @@ function(TargetLinkExternal3PStaticLibs TARGET)
     endif ()
 endfunction()
 
-set(RA_GEO_ACOUSTICS_SOURCES
-        ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_listener.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_ray.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_ray.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_source.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/collection_kernel.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/collection_kernel.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/estimating_rt60.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/estimating_rt60.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/impulse_response_computer.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/impulse_response_computer.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/mesh.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/parallel_for.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/parallel_for.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/path.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/path_tracer.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/path_tracer.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/proxy_room_estimator.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/proxy_room_estimator.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/reflection_kernel.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/reflection_kernel.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/sampling.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/scene_manager.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/scene_manager.h
-        ${RA_SOURCE_DIR}/geometrical_acoustics/sphere.cc
-        ${RA_SOURCE_DIR}/geometrical_acoustics/sphere.h
-        ${RA_SOURCE_DIR}/utils/task_thread_pool.cc
-        ${RA_SOURCE_DIR}/utils/task_thread_pool.h
-        )
+if (RA_UNITY_ENABLE_REVERB_BAKING)
+    set(RA_GEO_ACOUSTICS_SOURCES
+            ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_listener.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_ray.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_ray.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_source.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/collection_kernel.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/collection_kernel.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/estimating_rt60.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/estimating_rt60.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/impulse_response_computer.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/impulse_response_computer.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/mesh.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/parallel_for.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/parallel_for.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/path.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/path_tracer.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/path_tracer.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/proxy_room_estimator.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/proxy_room_estimator.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/reflection_kernel.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/reflection_kernel.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/sampling.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/scene_manager.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/scene_manager.h
+            ${RA_SOURCE_DIR}/geometrical_acoustics/sphere.cc
+            ${RA_SOURCE_DIR}/geometrical_acoustics/sphere.h
+            ${RA_SOURCE_DIR}/utils/task_thread_pool.cc
+            ${RA_SOURCE_DIR}/utils/task_thread_pool.h
+            )
 
-add_library(GeometricalAcousticsObj OBJECT ${RA_GEO_ACOUSTICS_SOURCES})
-target_include_directories(GeometricalAcousticsObj PRIVATE ${RA_SOURCE_DIR})
-target_include_directories(GeometricalAcousticsObj PRIVATE ${LIBEMBREE_INCLUDE_DIR})
-target_compile_options(GeometricalAcousticsObj PRIVATE "-DEMBREE_STATIC_LIB")
+    add_library(GeometricalAcousticsObj OBJECT ${RA_GEO_ACOUSTICS_SOURCES})
+    target_include_directories(GeometricalAcousticsObj PRIVATE ${RA_SOURCE_DIR})
+    target_include_directories(GeometricalAcousticsObj PRIVATE ${LIBEMBREE_INCLUDE_DIR})
+    target_compile_options(GeometricalAcousticsObj PRIVATE "-DEMBREE_STATIC_LIB")
+endif ()
 
-set(RA_OGG_RECORDER_SOURCES
-        ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.cc
-        ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.h
-        ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.cc
-        ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.h
-        )
-add_library(OggRecorderObj OBJECT ${RA_OGG_RECORDER_SOURCES})
-target_include_directories(OggRecorderObj PRIVATE ${RA_SOURCE_DIR})
-target_include_directories(OggRecorderObj PRIVATE ${LIBVORBIS_INCLUDE_DIR})
-target_include_directories(OggRecorderObj PRIVATE ${LIBOGG_INCLUDE_DIR})
+if (RA_UNITY_DESKTOP_BUILD)
+    set(RA_OGG_RECORDER_SOURCES
+            ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.cc
+            ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.h
+            ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.cc
+            ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.h
+            )
+    add_library(OggRecorderObj OBJECT ${RA_OGG_RECORDER_SOURCES})
+    target_include_directories(OggRecorderObj PRIVATE ${RA_SOURCE_DIR})
+    target_include_directories(OggRecorderObj PRIVATE ${LIBVORBIS_INCLUDE_DIR})
+    target_include_directories(OggRecorderObj PRIVATE ${LIBOGG_INCLUDE_DIR})
+endif ()
 
 set(UNITY_PLUGIN_SDK_DIR "${PROJECT_SOURCE_DIR}/third_party/nativeaudioplugins" CACHE PATH "Path to Unity Native Audio Plugins SDK")
 
 set(RA_UNITY_SOURCE_DIR "${PROJECT_SOURCE_DIR}/platforms/unity")
-if (IOS_DETECTED OR ANDROID)
+if (NOT RA_UNITY_DESKTOP_BUILD)
     set(RA_UNITY_SOURCES
             $<TARGET_OBJECTS:ResonanceAudioObj>
             $<TARGET_OBJECTS:SadieHrtfsObj>
@@ -169,15 +211,24 @@ else ()
             $<TARGET_OBJECTS:ResonanceAudioObj>
             $<TARGET_OBJECTS:SadieHrtfsObj>
             $<TARGET_OBJECTS:PffftObj>
-            $<TARGET_OBJECTS:GeometricalAcousticsObj>
-            $<TARGET_OBJECTS:OggRecorderObj>
             ${RA_UNITY_SOURCE_DIR}/unity_nativeaudioplugins.h
             ${RA_UNITY_SOURCE_DIR}/unity_nativeaudioplugins.cc
-            ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer.h
-            ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer.cc
             ${RA_UNITY_SOURCE_DIR}/unity.h
             ${RA_UNITY_SOURCE_DIR}/unity.cc
             )
+
+    list(APPEND RA_UNITY_SOURCES $<TARGET_OBJECTS:OggRecorderObj>)
+
+    if (RA_UNITY_ENABLE_REVERB_BAKING)
+        list(APPEND RA_UNITY_SOURCES
+                $<TARGET_OBJECTS:GeometricalAcousticsObj>
+                ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer.h
+                ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer.cc)
+    else ()
+        list(APPEND RA_UNITY_SOURCES
+                ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer.h
+                ${RA_UNITY_SOURCE_DIR}/unity_reverb_computer_stub.cc)
+    endif ()
 endif ()
 
 # Unity plugins on iOS link statically, all others dynamically.
@@ -190,11 +241,15 @@ endif ()
 set(PFFFT_INCLUDE_DIR ${PFFFT_DIR})
 target_include_directories(audiopluginresonanceaudio PRIVATE ${UNITY_PLUGIN_SDK_DIR})
 target_include_directories(audiopluginresonanceaudio PRIVATE ${RA_SOURCE_DIR})
-target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBEMBREE_INCLUDE_DIR})
 target_include_directories(audiopluginresonanceaudio PRIVATE ${EIGEN3_INCLUDE_DIR}/)
 target_include_directories(audiopluginresonanceaudio PRIVATE ${PFFFT_INCLUDE_DIR}/)
-target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBVORBIS_INCLUDE_DIR})
-target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBOGG_INCLUDE_DIR})
+if (RA_UNITY_ENABLE_REVERB_BAKING)
+    target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBEMBREE_INCLUDE_DIR})
+endif ()
+if (RA_UNITY_DESKTOP_BUILD)
+    target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBVORBIS_INCLUDE_DIR})
+    target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBOGG_INCLUDE_DIR})
+endif ()
 if (MSVC)
     target_sources(audiopluginresonanceaudio PUBLIC ${RA_UNITY_SOURCE_DIR}/unity_win.def)
 endif (MSVC)
@@ -227,7 +282,14 @@ elseif (APPLE)
     if (IOS_DETECTED)
         set(INSTALL_BIN_DIR "iOS")
     else ()
-        set(INSTALL_BIN_DIR "x86_64")
+        if (CMAKE_OSX_ARCHITECTURES)
+            set(INSTALL_BIN_DIR "${CMAKE_OSX_ARCHITECTURES}")
+            string(REPLACE ";" "_" INSTALL_BIN_DIR "${INSTALL_BIN_DIR}")
+        elseif (CMAKE_HOST_SYSTEM_PROCESSOR)
+            set(INSTALL_BIN_DIR "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+        else ()
+            set(INSTALL_BIN_DIR "x86_64")
+        endif ()
     endif ()
 elseif (UNIX)
     set(INSTALL_BIN_DIR "x86_64")

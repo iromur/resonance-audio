@@ -67,6 +67,11 @@ To clone and build the additional Unity dependencies, run:
 
 _Note: On Apple Silicon, the build architecture is fixed to x86_64 because the embree2 library lacks arm support._
 
+_Temporary Apple Silicon workaround: to build the Unity plugin natively for arm64 without the
+Embree-backed reverb baking path, run:_
+
+    ./$YOUR_LOCAL_REPO/third_party/clone_build_install_unity_deps.sh --skip_embree -a=arm64
+
 #### [FMOD](https://www.fmod.com/) Platform Dependencies ([FMOD Low Level API](https://www.fmod.com/download#fmodstudio))
 
 To add the additional FMOD dependencies, download and install the [FMOD Studio
