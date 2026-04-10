@@ -33,8 +33,8 @@ if (IOS_DETECTED OR ANDROID)
     set(RA_UNITY_DESKTOP_BUILD OFF)
 endif ()
 
-set(RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT ON)
-if (APPLE AND NOT IOS_DETECTED)
+set(RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT ${RA_UNITY_DESKTOP_BUILD})
+if (RA_UNITY_DESKTOP_BUILD AND APPLE AND NOT IOS_DETECTED)
     if (CMAKE_OSX_ARCHITECTURES)
         set(RA_UNITY_OSX_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}")
     elseif (CMAKE_HOST_SYSTEM_PROCESSOR)
@@ -54,6 +54,11 @@ option(RA_UNITY_ENABLE_REVERB_BAKING
 
 if (NOT RA_UNITY_ENABLE_REVERB_BAKING)
     message(STATUS "Unity reverb baking support disabled for this build.")
+endif ()
+
+if (RA_UNITY_ENABLE_REVERB_BAKING AND NOT RA_UNITY_DESKTOP_BUILD)
+    message(FATAL_ERROR
+            "Unity reverb baking support is only available in desktop Unity builds.")
 endif ()
 
 if (BUILD_GEOMETRICAL_ACOUSTICS_TESTS AND NOT RA_UNITY_ENABLE_REVERB_BAKING)
@@ -143,7 +148,7 @@ function(TargetLinkExternal3PStaticLibs TARGET)
     endif ()
 endfunction()
 
-if (RA_UNITY_ENABLE_REVERB_BAKING)
+if (RA_UNITY_DESKTOP_BUILD AND RA_UNITY_ENABLE_REVERB_BAKING)
     set(RA_GEO_ACOUSTICS_SOURCES
             ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_listener.h
             ${RA_SOURCE_DIR}/geometrical_acoustics/acoustic_ray.cc
@@ -243,7 +248,7 @@ target_include_directories(audiopluginresonanceaudio PRIVATE ${UNITY_PLUGIN_SDK_
 target_include_directories(audiopluginresonanceaudio PRIVATE ${RA_SOURCE_DIR})
 target_include_directories(audiopluginresonanceaudio PRIVATE ${EIGEN3_INCLUDE_DIR}/)
 target_include_directories(audiopluginresonanceaudio PRIVATE ${PFFFT_INCLUDE_DIR}/)
-if (RA_UNITY_ENABLE_REVERB_BAKING)
+if (RA_UNITY_DESKTOP_BUILD AND RA_UNITY_ENABLE_REVERB_BAKING)
     target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBEMBREE_INCLUDE_DIR})
 endif ()
 if (RA_UNITY_DESKTOP_BUILD)
