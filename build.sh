@@ -122,6 +122,8 @@ done
 
 [[ -z "$BUILD_TARGET" ]] && show_help
 
+CONFIG_FLAGS+=(-DCMAKE_BUILD_TYPE=${PROFILE})
+
 # Number of CPU cores/parallel compilation instances (for Darwin/Linux builds)
 NUM_CORES=8
 
