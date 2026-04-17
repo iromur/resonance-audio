@@ -18,7 +18,7 @@
 SCRIPT_DIR="$( cd "$(dirname "$0")" ; pwd -P )"
 cd "${SCRIPT_DIR}"
 
-
+GENERATOR="Ninja"
 PROFILE="Release"
 VERBOSE_MAKE=""
 
@@ -26,8 +26,8 @@ declare -a BUILD_FLAGS
 declare -a CONFIG_FLAGS
 declare -a OSX_ARCHITECTURES
 
-ANDROID_NDK="~/Library/Android/sdk/ndk/25.1.8937393/"
-ANDROID_PLATFORM="android-21"
+ANDROID_NDK="/Applications/Unity/Hub/Editor/2022.3.62f3/PlaybackEngines/AndroidPlayer/NDK"
+ANDROID_PLATFORM="android-22"
 #ANDROID_ABI="armeabi-v7a with NEON"
 ANDROID_ABI="arm64-v8a"
 
@@ -51,6 +51,8 @@ Please select a build target:
 
   -p= | --profile=[Debug|Release], default: Release
 
+  -g= | --generator=[Ninja|Unix Makefiles|...], default: Ninja
+
   -a= | --osx_arch=[x86_64|arm64|x86_64;arm64|...], default: None (native)
 
   --verbose_make             # Enables verbose make/build output.
@@ -70,6 +72,11 @@ do
   case $i in
     -a=*|--osx_arch=*)
       OSX_ARCHITECTURES="${i#*=}"
+      shift # past argument=value
+      ;;
+
+    -g=*|--generator=*)
+      GENERATOR="${i#*=}"
       shift # past argument=value
       ;;
 
@@ -135,14 +142,16 @@ case "$(uname -s)" in
     if [ ! -z ${OSX_ARCHITECTURES} ]; then
         CONFIG_FLAGS+=(-DCMAKE_OSX_ARCHITECTURES=${OSX_ARCHITECTURES})
     fi
-    BUILD_FLAGS+=(-j "${NUM_CORES}")
-    cmake -DBUILD_"${BUILD_TARGET}":BOOL=ON\
+    # BUILD_FLAGS+=(-j "${NUM_CORES}")
+    cmake -G"${GENERATOR}"\
+      -DBUILD_"${BUILD_TARGET}":BOOL=ON\
       "${CONFIG_FLAGS[@]}" "$@" ..
     ;;
 
   Linux)
-    BUILD_FLAGS+=(-j "${NUM_CORES}")
-    cmake -DBUILD_"${BUILD_TARGET}":BOOL=ON\
+    # BUILD_FLAGS+=(-j "${NUM_CORES}")
+    cmake -G"${GENERATOR}"\
+      -DBUILD_"${BUILD_TARGET}":BOOL=ON\
       "${CONFIG_FLAGS[@]}" "$@" ..
     ;;
 
@@ -161,4 +170,3 @@ if echo "${BUILD_TARGET}" | grep -q "TESTS"; then
 else
     cmake --build . --config "${PROFILE}" --target install -- "${BUILD_FLAGS[@]}"
 fi
-
