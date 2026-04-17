@@ -15,8 +15,11 @@
 using UnityEngine;
 using System.Collections;
 using System.Collections.Generic;
-using UnityEditor;
 using System.IO;
+
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 /// Resonance Audio listener component that enhances AudioListener to provide advanced spatial audio
 /// features.
@@ -104,7 +107,9 @@ public class ResonanceAudioListener : MonoBehaviour {
 
     // Trigger saving to file when returning from Play Mode.
     if (Application.isPlaying && HasRecordedData) {
+#if UNITY_EDITOR
       WriteSoundfieldRecordingToFile();
+#endif
     }
   }
 
@@ -179,11 +184,6 @@ public class ResonanceAudioListener : MonoBehaviour {
   /// Stops soundfield recording
   public void StopSoundfieldRecorder()
   {
-    if (!Application.isEditor) {
-      Debug.LogError("Soundfield recording is only supported in Unity Editor.");
-      return;
-    }
-
     if (!IsRecording) {
       Debug.LogWarning("No recording taking place.");
       return;
@@ -199,17 +199,19 @@ public class ResonanceAudioListener : MonoBehaviour {
 
     if (!Application.isPlaying) {
       StopTaggedSources();
+
+#if UNITY_EDITOR
       WriteSoundfieldRecordingToFile();
+#else
+      Debug.LogError("Soundfield recording is only supported in Unity Editor.");
+      return;
+#endif
     }
   }
 
+#if UNITY_EDITOR
   /// Stops soundfield recording and saves the recorded data into target file path.
   private void WriteSoundfieldRecordingToFile() {
-    if (!Application.isEditor) {
-      Debug.LogError("Soundfield recording is only supported in Unity Editor.");
-      return;
-    }
-
     if (!HasRecordedData) {
       Debug.LogWarning("No recorded soundfield was found.");
       return;
@@ -251,6 +253,7 @@ public class ResonanceAudioListener : MonoBehaviour {
     HasRecordedData = false;
     recorderStartTime = 0.0;
   }
+#endif
 
   // Initialize the sound field recorder with current parameters.
   private bool InitSoundFieldRecorder() {
