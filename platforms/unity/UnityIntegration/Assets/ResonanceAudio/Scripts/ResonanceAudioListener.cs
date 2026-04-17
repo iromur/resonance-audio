@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using UnityEngine;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -88,18 +89,17 @@ public class ResonanceAudioListener : MonoBehaviour {
   private double recorderStartTime = 0.0;
 
   void OnEnable() {
-    if (Application.isEditor) {
-      IsRecording = false;
-      HasRecordedData = false;
-      recorderStartTime = 0.0;
+    IsRecording = false;
+    HasRecordedData = false;
+    recorderStartTime = 0.0;
 
-      if (!Application.isPlaying)
-        recorderTaggedSources = new List<AudioSource>();
+    if (Application.isEditor && !Application.isPlaying) {
+      recorderTaggedSources = new List<AudioSource>();
     }
   }
 
   void OnDisable() {
-    if (Application.isEditor && IsRecording) {
+    if (IsRecording) {
       // Stop soundfield recorder.
       StopSoundfieldRecorder();
       Debug.LogWarning("Soundfield recording is stopped.");
@@ -107,19 +107,14 @@ public class ResonanceAudioListener : MonoBehaviour {
 
     // Trigger saving to file when returning from Play Mode.
     if (Application.isPlaying && HasRecordedData) {
-#if UNITY_EDITOR
       WriteSoundfieldRecordingToFile();
-#endif
     }
   }
 
   void Start() {
     // Init soundfield recorder when Play Mode starts.
-    if (Application.isEditor && Application.isPlaying && recorderMaxTime > 1.0f) {
-      InitSoundFieldRecorder();
-
-      if (recorderAutoStart)
-        StartSoundfieldRecorder();
+    if (Application.isPlaying && recorderAutoStart) {
+      StartSoundfieldRecorder();
     }
   }
 
@@ -144,19 +139,14 @@ public class ResonanceAudioListener : MonoBehaviour {
 
   /// Starts soundfield recording.
   public void StartSoundfieldRecorder() {
-    if (!Application.isEditor) {
-      Debug.LogError("Soundfield recording is only supported in Unity Editor.");
-      return;
-    }
-
     if (IsRecording) {
       Debug.LogWarning("Soundfield recording is already in progress.");
       return;
     }
 
-    // Assume recorder has been initalised by Start() in play mode.
-    if (!Application.isPlaying && !InitSoundFieldRecorder())
-        return;
+    if (!HasRecordedData && !InitSoundFieldRecorder()) {
+      return;
+    }
 
     // correct by potentially previous recording time without saving
     recorderStartTime = AudioSettings.dspTime -
@@ -199,17 +189,12 @@ public class ResonanceAudioListener : MonoBehaviour {
 
     if (!Application.isPlaying) {
       StopTaggedSources();
-
-#if UNITY_EDITOR
       WriteSoundfieldRecordingToFile();
-#else
-      Debug.LogError("Soundfield recording is only supported in Unity Editor.");
-      return;
-#endif
+    } else if (!Application.isEditor) {
+      WriteSoundfieldRecordingToFile();
     }
   }
 
-#if UNITY_EDITOR
   /// Stops soundfield recording and saves the recorded data into target file path.
   private void WriteSoundfieldRecordingToFile() {
     if (!HasRecordedData) {
@@ -217,21 +202,23 @@ public class ResonanceAudioListener : MonoBehaviour {
       return;
     }
 
+    string fileName = CreateRecordingFileName();
+
+#if UNITY_EDITOR
     // Save recorded soundfield clips into a temporary folder.
     string tempFolderPath = FileUtil.GetUniqueTempPathInProject();
     if (!Directory.Exists(tempFolderPath))
     {
       Directory.CreateDirectory(tempFolderPath);
     }
-    string tempFileName = name + string.Format("_{0:yyyy-MM-dd_hh-mm-ss-tt}.ogg", System.DateTime.Now);
-    string tempFilePath = Path.Combine(tempFolderPath, tempFileName);
+    string tempFilePath = Path.Combine(tempFolderPath, fileName);
     if (!ResonanceAudio.WriteRecording(tempFilePath, recorderSeamless)) {
       Debug.LogError("Writing recording to temporary location failed: " + tempFilePath);
       return;
     }
 
     // Copy the recorded file as an ambisonic audio clip into project assets.
-    string relativeClipPath = EditorUtility.SaveFilePanelInProject("Save Soundfield Recording", tempFileName,
+    string relativeClipPath = EditorUtility.SaveFilePanelInProject("Save Soundfield Recording", fileName,
                                                                    "ogg", null);
     if (relativeClipPath.Length > 0 && File.Exists(tempFilePath)) {
       string projectFolderPath =
@@ -249,11 +236,25 @@ public class ResonanceAudioListener : MonoBehaviour {
     if (Directory.Exists(tempFolderPath)) {
       Directory.Delete(tempFolderPath, true);
     }
+#else
+    string targetFilePath = Path.Combine(Application.persistentDataPath, fileName);
+    if (!Directory.Exists(Application.persistentDataPath)) {
+      Directory.CreateDirectory(Application.persistentDataPath);
+    }
+    if (!ResonanceAudio.WriteRecording(targetFilePath, recorderSeamless)) {
+      Debug.LogError("Writing recording failed: " + targetFilePath);
+      return;
+    }
+    Debug.Log("Soundfield recording saved to: " + targetFilePath);
+#endif
 
     HasRecordedData = false;
     recorderStartTime = 0.0;
   }
-#endif
+
+  private static string CreateRecordingFileName() {
+    return DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss") + ".ogg";
+  }
 
   // Initialize the sound field recorder with current parameters.
   private bool InitSoundFieldRecorder() {
@@ -267,6 +268,9 @@ public class ResonanceAudioListener : MonoBehaviour {
 
   // Updates the list of the target spatial audio sources to be recorded.
   private void UpdateTaggedSources() {
+    if (recorderTaggedSources == null) {
+      recorderTaggedSources = new List<AudioSource>();
+    }
     recorderTaggedSources.Clear();
     var sources = GameObject.FindObjectsOfType<AudioSource>();
     for (int i = 0; i < sources.Length; ++i) {
@@ -280,6 +284,9 @@ public class ResonanceAudioListener : MonoBehaviour {
 
   // Stops all sources in the list of tagged record sources.
   private void StopTaggedSources() {
+    if (recorderTaggedSources == null) {
+      return;
+    }
     for (int i = 0; i < recorderTaggedSources.Count; ++i) {
       recorderTaggedSources[i].Stop();
     }

@@ -109,40 +109,24 @@ public static class ResonanceAudio {
   /// Initalizes soundfield recording.
   /// @note This should only be called from the main Unity thread.
   public static bool InitRecording(int ambisonicsOrder, float maxRecordingTime) {
-#if UNITY_EDITOR
     return InitSoundfieldRecorder(ambisonicsOrder, maxRecordingTime);
-#else
-    return false;
-#endif  // UNITY_EDITOR
   }
 
   /// Starts soundfield recording.
   public static bool StartRecording() {
-#if UNITY_EDITOR
     return StartSoundfieldRecorder();
-#else
-    return false;
-#endif  // UNITY_EDITOR
   }
 
   /// Stops soundfield recording.
   public static bool StopRecording()
   {
-#if UNITY_EDITOR
     return StopSoundfieldRecorder();
-#else
-    return false;
-#endif  // UNITY_EDITOR
   }
 
   /// Stops soundfield recording and saves it into target file path.
   /// @note This should only be called from the main Unity thread.
   public static bool WriteRecording(string filePath, bool seamless) {
-#if UNITY_EDITOR
     return WriteSoundfieldRecordingToFile(filePath, seamless);
-#else
-    return false;
-#endif  // UNITY_EDITOR
   }
 
   /// Initializes the reverb computer.
@@ -451,7 +435,6 @@ public static class ResonanceAudio {
   [DllImport(pluginName)]
   private static extern void SetRoomProperties(IntPtr roomProperties, float[] rt60s);
 
-#if UNITY_EDITOR
   // Soundfield recorder handlers.
   [DllImport(pluginName)]
   private static extern bool InitSoundfieldRecorder(int ambisonicsOrder, float maxRecordingTime);
@@ -465,6 +448,7 @@ public static class ResonanceAudio {
   [DllImport(pluginName)]
   private static extern bool WriteSoundfieldRecordingToFile(string filePath, bool seamless);
 
+#if UNITY_EDITOR
   // Reverb computer handlers.
   [DllImport(pluginName)]
   private static extern void InitializeReverbComputer(int numVertices, int numTriangles,

@@ -17,7 +17,10 @@ limitations under the License.
 #include "platforms/unity/unity.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <memory>
+#include <vector>
 
 #include "base/audio_buffer.h"
 #include "base/constants_and_types.h"
@@ -25,10 +28,9 @@ limitations under the License.
 #include "base/misc_math.h"
 #include "graph/resonance_audio_api_impl.h"
 #include "platforms/common/room_effects_utils.h"
-
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 #include "utils/ogg_vorbis_recorder.h"
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#endif
 
 namespace vraudio {
 namespace unity {
@@ -38,7 +40,7 @@ namespace {
 // Output channels must be stereo for the ResonanceAudio system to run properly.
 constexpr size_t kNumOutputChannels = 2;
 
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 // Ambisonics order (index) to recording channels.
 constexpr std::array<size_t, 4> kNumRecordingChannelsByAmbisonicsOrder {
   kNumMonoChannels,
@@ -52,7 +54,7 @@ constexpr float kMaxRecordingTime = 600.0f;
 
 // Record compression quality.
 constexpr float kRecordQuality = 1.0f;
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 
 // Stores the necessary components for the ResonanceAudio system. Methods called
 // from the native implementation below must check the validity of this
@@ -62,13 +64,12 @@ struct ResonanceAudioSystem {
                        size_t frames_per_buffer)
       : api(CreateResonanceAudioApi(num_channels, frames_per_buffer,
                                     sample_rate))
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
-      ,
-        sample_rate(sample_rate),
-	frames_per_buffer(frames_per_buffer),
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+        , sample_rate(sample_rate),
+        frames_per_buffer(frames_per_buffer),
         is_recording_soundfield(false),
         num_record_channels(0)
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   {}
 
   // ResonanceAudio API instance to communicate with the internal system.
@@ -78,7 +79,7 @@ struct ResonanceAudioSystem {
   ReflectionProperties null_reflection_properties;
   ReverbProperties null_reverb_properties;
 
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   // Constants we need later but cannot access from ResonanceAudioApi.
   const int sample_rate;
   const size_t frames_per_buffer;
@@ -94,7 +95,7 @@ struct ResonanceAudioSystem {
 
   // Pre-allocated recording buffers.
   std::vector<std::unique_ptr<AudioBuffer>> record_buffers;
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 };
 
 // Singleton |ResonanceAudioSystem| instance to communicate with the internal
@@ -132,16 +133,16 @@ void ProcessListener(size_t num_frames, float* output) {
     std::fill(output, output + buffer_size_samples, 0.0f);
   }
 
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   if (resonance_audio_copy->is_recording_soundfield.load()) {
 
     if (resonance_audio_copy->record_buffers.empty()) {
-       LOG(WARNING) << "No recording buffers left, skipping frame";
-       return;
+      LOG(WARNING) << "No recording buffers left, skipping frame";
+      return;
     }
 
     // Get the next record buffer.
-    auto record_buffer = std::move (resonance_audio_copy->record_buffers.back());
+    auto record_buffer = std::move(resonance_audio_copy->record_buffers.back());
     resonance_audio_copy->record_buffers.pop_back();
 
     // Record output into soundfield.
@@ -151,8 +152,8 @@ void ProcessListener(size_t num_frames, float* output) {
         resonance_audio_api_impl->GetAmbisonicOutputBuffer();
     if (soundfield_buffer != nullptr) {
       CHECK_EQ(num_frames, record_buffer->num_frames());
-      const auto channels = std::min (resonance_audio_copy->num_record_channels,
-                                      soundfield_buffer->num_channels());
+      const auto channels = std::min(resonance_audio_copy->num_record_channels,
+                                     soundfield_buffer->num_channels());
       for (size_t ch = 0; ch < channels; ++ch) {
         (*record_buffer)[ch] = (*soundfield_buffer)[ch];
       }
@@ -160,7 +161,7 @@ void ProcessListener(size_t num_frames, float* output) {
     resonance_audio_copy->soundfield_recorder->AddInput(
         std::move(record_buffer));
   }
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
 
 void SetListenerGain(float gain) {
@@ -322,22 +323,25 @@ void SetRoomProperties(RoomProperties* room_properties, float* rt60s) {
   resonance_audio_copy->api->SetReverbProperties(reverb_properties);
 }
 
-#if !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
 bool InitSoundfieldRecorder(size_t ambisonics_order,
                             float max_recording_time) {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
     return false;
   }
   if (resonance_audio_copy->is_recording_soundfield.load()) {
-    LOG(ERROR) << "Cannot initialize soundfield recorder while recording is in progress";
+    LOG(ERROR)
+        << "Cannot initialize soundfield recorder while recording is in "
+           "progress";
     return false;
   }
 
   // Determine number of recording channels.
   ambisonics_order = std::min(ambisonics_order,
                               kNumRecordingChannelsByAmbisonicsOrder.size() - 1);
-  const auto num_record_channels = kNumRecordingChannelsByAmbisonicsOrder.at(ambisonics_order);
+  const auto num_record_channels =
+      kNumRecordingChannelsByAmbisonicsOrder.at(ambisonics_order);
 
   resonance_audio_copy->num_record_channels = num_record_channels;
   resonance_audio_copy->record_buffers.clear();
@@ -345,16 +349,19 @@ bool InitSoundfieldRecorder(size_t ambisonics_order,
   // Determine number of record buffers and allocate.
   const auto frames_per_buffer = resonance_audio_copy->frames_per_buffer;
   const auto sample_rate = resonance_audio_copy->sample_rate;
-  const auto num_record_buffers = size_t(std::min(max_recording_time, kMaxRecordingTime) /
-                                         (frames_per_buffer / double(sample_rate)));
+  const auto num_record_buffers =
+      size_t(std::min(max_recording_time, kMaxRecordingTime) /
+             (frames_per_buffer / double(sample_rate)));
 
   if (num_record_buffers == 0) {
     LOG(ERROR) << "Cannot initialize soundfield recorder with zero recording time";
     return false;
   }
 
-  for (size_t i = 0; i < num_record_buffers; ++i)
-    resonance_audio_copy->record_buffers.emplace_back(std::make_unique<AudioBuffer>(num_record_channels, frames_per_buffer));
+  for (size_t i = 0; i < num_record_buffers; ++i) {
+    resonance_audio_copy->record_buffers.emplace_back(
+        std::make_unique<AudioBuffer>(num_record_channels, frames_per_buffer));
+  }
 
   // Create soundfield recorder object.
   resonance_audio_copy->soundfield_recorder.reset(
@@ -362,21 +369,30 @@ bool InitSoundfieldRecorder(size_t ambisonics_order,
                             frames_per_buffer, num_record_buffers));
 
   return true;
+#else
+  static_cast<void>(ambisonics_order);
+  static_cast<void>(max_recording_time);
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return false;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
 
 bool StartSoundfieldRecorder() {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
     return false;
   }
 
   if (resonance_audio_copy->soundfield_recorder == nullptr) {
-    LOG(ERROR) << "Soundfield recorder object not initialized, call InitSoundfieldRecorder() first";
+    LOG(ERROR) << "Soundfield recorder object not initialized, call "
+                  "InitSoundfieldRecorder() first";
     return false;
   }
 
   if (resonance_audio_copy->record_buffers.empty()) {
-    LOG(ERROR) << "Recording buffers not initialized or none left, call InitSoundfieldRecorder() first";
+    LOG(ERROR) << "Recording buffers not initialized or none left, call "
+                  "InitSoundfieldRecorder() first";
     return false;
   }
 
@@ -386,9 +402,14 @@ bool StartSoundfieldRecorder() {
   }
 
   return true;
+#else
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return false;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
 
 bool StopSoundfieldRecorder() {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
     return false;
@@ -400,17 +421,23 @@ bool StopSoundfieldRecorder() {
   }
 
   return true;
+#else
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return false;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
 
 bool WriteSoundfieldRecordingToFile(const char* file_path,
                                     bool seamless) {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
     return false;
   }
 
   if (resonance_audio_copy->soundfield_recorder == nullptr) {
-    LOG(ERROR) << "Soundfield recorder object not initialized, call InitSoundfieldRecorder() first";
+    LOG(ERROR) << "Soundfield recorder object not initialized, call "
+                  "InitSoundfieldRecorder() first";
     return false;
   }
 
@@ -425,8 +452,13 @@ bool WriteSoundfieldRecordingToFile(const char* file_path,
   resonance_audio_copy->soundfield_recorder->WriteToFile(
       file_path, kRecordQuality, seamless);
   return true;
+#else
+  static_cast<void>(file_path);
+  static_cast<void>(seamless);
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return false;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
-#endif  // !(defined(PLATFORM_ANDROID) || defined(PLATFORM_IOS))
 
 }  // namespace unity
 }  // namespace vraudio

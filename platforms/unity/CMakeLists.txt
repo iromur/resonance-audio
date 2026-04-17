@@ -51,6 +51,9 @@ endif ()
 option(RA_UNITY_ENABLE_REVERB_BAKING
        "Build Unity reverb baking support backed by Embree/geometrical acoustics."
        ${RA_UNITY_ENABLE_REVERB_BAKING_DEFAULT})
+option(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING
+       "Build Unity soundfield recording support backed by Ogg/Vorbis."
+       ON)
 
 if (NOT RA_UNITY_ENABLE_REVERB_BAKING)
     message(STATUS "Unity reverb baking support disabled for this build.")
@@ -73,6 +76,8 @@ set(LIBVORBIS_DIR "${PROJECT_SOURCE_DIR}/third_party/${THIRD_PARTY_INSTALL_DIR}"
 set(LIBVORBIS_INCLUDE_DIR "${LIBVORBIS_DIR}/include")
 set(LIBEMBREE_DIR "${PROJECT_SOURCE_DIR}/third_party/embree" CACHE PATH "Path to libEmbree installation")
 set(LIBEMBREE_INCLUDE_DIR "${LIBEMBREE_DIR}/include")
+set(LIBOGG_SOURCE_DIR "${PROJECT_SOURCE_DIR}/third_party/ogg")
+set(LIBVORBIS_SOURCE_DIR "${PROJECT_SOURCE_DIR}/third_party/vorbis")
 
 if (WIN32)
     set(OGG_VORBIS_LIBRARY_IMPORTS
@@ -97,7 +102,9 @@ endif ()
 set(EMBREE_LIB_DIR "${LIBEMBREE_DIR}/${EMBREE_BUILD_DIR}")
 
 if (RA_UNITY_DESKTOP_BUILD)
-    set(EXTERN_LIBS ${OGG_VORBIS_LIBRARY_IMPORTS})
+    if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+        set(EXTERN_LIBS ${OGG_VORBIS_LIBRARY_IMPORTS})
+    endif ()
     if (RA_UNITY_ENABLE_REVERB_BAKING)
         file(GLOB RA_UNITY_EMBREE_LIBS ABSOLUTE "${EMBREE_LIB_DIR}/*${STATIC_LIB_EXT}")
         list(APPEND EXTERN_LIBS ${RA_UNITY_EMBREE_LIBS})
@@ -185,7 +192,68 @@ if (RA_UNITY_DESKTOP_BUILD AND RA_UNITY_ENABLE_REVERB_BAKING)
     target_compile_options(GeometricalAcousticsObj PRIVATE "-DEMBREE_STATIC_LIB")
 endif ()
 
-if (RA_UNITY_DESKTOP_BUILD)
+set(RA_UNITY_OGG_VORBIS_INCLUDE_DIRS)
+set(RA_UNITY_OGG_VORBIS_OBJECTS)
+if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING AND RA_UNITY_DESKTOP_BUILD)
+    list(APPEND RA_UNITY_OGG_VORBIS_INCLUDE_DIRS
+            ${LIBVORBIS_INCLUDE_DIR}
+            ${LIBOGG_INCLUDE_DIR})
+elseif (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+    set(RA_UNITY_OGG_CONFIG_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ogg/include")
+    set(INCLUDE_INTTYPES_H 1)
+    set(INCLUDE_STDINT_H 1)
+    set(INCLUDE_SYS_TYPES_H 1)
+    set(SIZE16 int16_t)
+    set(USIZE16 uint16_t)
+    set(SIZE32 int32_t)
+    set(USIZE32 uint32_t)
+    set(SIZE64 int64_t)
+    set(USIZE64 uint64_t)
+    configure_file(
+            ${LIBOGG_SOURCE_DIR}/include/ogg/config_types.h.in
+            ${RA_UNITY_OGG_CONFIG_INCLUDE_DIR}/ogg/config_types.h
+            @ONLY)
+
+    set(RA_UNITY_OGG_VORBIS_CODEC_SOURCES
+            ${LIBOGG_SOURCE_DIR}/src/bitwise.c
+            ${LIBOGG_SOURCE_DIR}/src/framing.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/mdct.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/smallft.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/block.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/envelope.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/window.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/lsp.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/lpc.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/analysis.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/synthesis.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/psy.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/info.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/floor1.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/floor0.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/res0.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/mapping0.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/registry.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/codebook.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/sharedbook.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/lookup.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/bitrate.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/vorbisenc.c)
+    add_library(OggVorbisCodecObj OBJECT ${RA_UNITY_OGG_VORBIS_CODEC_SOURCES})
+    set_target_properties(OggVorbisCodecObj PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(OggVorbisCodecObj PRIVATE
+            ${LIBOGG_SOURCE_DIR}/include
+            ${RA_UNITY_OGG_CONFIG_INCLUDE_DIR}
+            ${LIBVORBIS_SOURCE_DIR}/include
+            ${LIBVORBIS_SOURCE_DIR}/lib)
+
+    list(APPEND RA_UNITY_OGG_VORBIS_INCLUDE_DIRS
+            ${LIBOGG_SOURCE_DIR}/include
+            ${RA_UNITY_OGG_CONFIG_INCLUDE_DIR}
+            ${LIBVORBIS_SOURCE_DIR}/include)
+    list(APPEND RA_UNITY_OGG_VORBIS_OBJECTS $<TARGET_OBJECTS:OggVorbisCodecObj>)
+endif ()
+
+if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
     set(RA_OGG_RECORDER_SOURCES
             ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.cc
             ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.h
@@ -194,8 +262,7 @@ if (RA_UNITY_DESKTOP_BUILD)
             )
     add_library(OggRecorderObj OBJECT ${RA_OGG_RECORDER_SOURCES})
     target_include_directories(OggRecorderObj PRIVATE ${RA_SOURCE_DIR})
-    target_include_directories(OggRecorderObj PRIVATE ${LIBVORBIS_INCLUDE_DIR})
-    target_include_directories(OggRecorderObj PRIVATE ${LIBOGG_INCLUDE_DIR})
+    target_include_directories(OggRecorderObj PRIVATE ${RA_UNITY_OGG_VORBIS_INCLUDE_DIRS})
 endif ()
 
 set(UNITY_PLUGIN_SDK_DIR "${PROJECT_SOURCE_DIR}/third_party/nativeaudioplugins" CACHE PATH "Path to Unity Native Audio Plugins SDK")
@@ -211,6 +278,11 @@ if (NOT RA_UNITY_DESKTOP_BUILD)
             ${RA_UNITY_SOURCE_DIR}/unity.h
             ${RA_UNITY_SOURCE_DIR}/unity.cc
             )
+    if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+        list(APPEND RA_UNITY_SOURCES
+                $<TARGET_OBJECTS:OggRecorderObj>
+                ${RA_UNITY_OGG_VORBIS_OBJECTS})
+    endif ()
 else ()
     set(RA_UNITY_SOURCES
             $<TARGET_OBJECTS:ResonanceAudioObj>
@@ -222,7 +294,11 @@ else ()
             ${RA_UNITY_SOURCE_DIR}/unity.cc
             )
 
-    list(APPEND RA_UNITY_SOURCES $<TARGET_OBJECTS:OggRecorderObj>)
+    if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+        list(APPEND RA_UNITY_SOURCES
+                $<TARGET_OBJECTS:OggRecorderObj>
+                ${RA_UNITY_OGG_VORBIS_OBJECTS})
+    endif ()
 
     if (RA_UNITY_ENABLE_REVERB_BAKING)
         list(APPEND RA_UNITY_SOURCES
@@ -251,9 +327,9 @@ target_include_directories(audiopluginresonanceaudio PRIVATE ${PFFFT_INCLUDE_DIR
 if (RA_UNITY_DESKTOP_BUILD AND RA_UNITY_ENABLE_REVERB_BAKING)
     target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBEMBREE_INCLUDE_DIR})
 endif ()
-if (RA_UNITY_DESKTOP_BUILD)
-    target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBVORBIS_INCLUDE_DIR})
-    target_include_directories(audiopluginresonanceaudio PRIVATE ${LIBOGG_INCLUDE_DIR})
+if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+    target_include_directories(audiopluginresonanceaudio PRIVATE ${RA_UNITY_OGG_VORBIS_INCLUDE_DIRS})
+    target_compile_definitions(audiopluginresonanceaudio PRIVATE RA_UNITY_ENABLE_SOUNDFIELD_RECORDING=1)
 endif ()
 if (MSVC)
     target_sources(audiopluginresonanceaudio PUBLIC ${RA_UNITY_SOURCE_DIR}/unity_win.def)

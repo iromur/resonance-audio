@@ -5,6 +5,10 @@ VERS_1.0 {
     SetListenerGain;
     SetListenerStereoSpeakerMode;
     SetRoomProperties;
+    InitSoundfieldRecorder;
+    StartSoundfieldRecorder;
+    StopSoundfieldRecorder;
+    WriteSoundfieldRecordingToFile;
     SetRt60ValuesAndProxyRoomProperties;
 
     UnityGetAudioEffectDefinitions;
