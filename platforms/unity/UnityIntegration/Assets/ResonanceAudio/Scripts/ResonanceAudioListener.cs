@@ -59,11 +59,13 @@ public class ResonanceAudioListener : MonoBehaviour {
            "This will set the number of recorded channels.")]
   public int recorderAmbisonicsOrder = 1;
 
-  /// Maximum recording time.
-  [Tooltip("Set the maximum recording time. Recording will take place to pre-allocated " +
-           "memory and will be written to disk after. " +
-           "Set to 0 if you do not intend to record in order prevent allocation.")]
-  public float recorderMaxTime = 0.0f;
+  /// Native recorder ring buffer duration in seconds.
+  [Tooltip("Sets the duration of the native recording ring buffer in seconds.")]
+  public float recorderRingBufferDuration = 1.0f;
+
+  /// Seamless loop crossfade duration in seconds.
+  [Tooltip("Sets the crossfade duration used when saving seamless loop recordings.")]
+  public float recorderCrossfadeDuration = 0.02f;
 
   /// Flag to automatically start recording when entering Play Mode.
   [Tooltip("Sets whether recording should start automatically when " +
@@ -75,6 +77,20 @@ public class ResonanceAudioListener : MonoBehaviour {
 
   /// Has recorded yet unsaved soundfield data?
   public bool HasRecordedData { get; private set; }
+
+  /// Current native recorder status.
+  public ResonanceAudio.RecordingStatus RecorderStatus { get; private set; }
+
+  /// Number of recording buffers dropped by the native recorder.
+  public ulong DroppedRecordingBufferCount { get; private set; }
+
+  /// Whether the native recorder has dropped any recording buffers.
+  public bool RecorderOverflowed { get; private set; }
+
+#pragma warning disable 0414  // private variable assigned but is never used.
+  [SerializeField, HideInInspector]
+  private float recorderMaxTime = 0.0f;
+#pragma warning restore 0414
 
 #pragma warning disable 0414  // private variable assigned but is never used.
   // Denotes whether the soundfield recorder foldout should be expanded.
@@ -88,10 +104,21 @@ public class ResonanceAudioListener : MonoBehaviour {
   // Record start time in seconds.
   private double recorderStartTime = 0.0;
 
+  // Final output path selected before the native recorder is initialized.
+  private string recorderTargetFilePath = null;
+
+  // Asset-relative output path used by the editor importer.
+  private string recorderRelativeClipPath = null;
+
   void OnEnable() {
     IsRecording = false;
     HasRecordedData = false;
+    RecorderStatus = ResonanceAudio.RecordingStatus.Ok;
+    DroppedRecordingBufferCount = 0;
+    RecorderOverflowed = false;
     recorderStartTime = 0.0;
+    recorderTargetFilePath = null;
+    recorderRelativeClipPath = null;
 
     if (Application.isEditor && !Application.isPlaying) {
       recorderTaggedSources = new List<AudioSource>();
@@ -126,6 +153,10 @@ public class ResonanceAudioListener : MonoBehaviour {
       // Update global properties.
       ResonanceAudio.UpdateAudioListener(this);
     }
+
+    if (IsRecording || HasRecordedData) {
+      UpdateRecorderStatus();
+    }
   }
 
   /// Returns the current record duration in seconds.
@@ -144,13 +175,11 @@ public class ResonanceAudioListener : MonoBehaviour {
       return;
     }
 
-    if (!HasRecordedData && !InitSoundFieldRecorder()) {
+    if (!InitSoundFieldRecorder()) {
       return;
     }
 
-    // correct by potentially previous recording time without saving
-    recorderStartTime = AudioSettings.dspTime -
-                          (HasRecordedData ? recorderStartTime : 0.0);
+    recorderStartTime = AudioSettings.dspTime;
 
     // Sources need to be played explicitly only in edit mode.
     if (!Application.isPlaying) {
@@ -164,10 +193,14 @@ public class ResonanceAudioListener : MonoBehaviour {
     IsRecording = ResonanceAudio.StartRecording();
     if (!IsRecording) {
       Debug.LogError("Failed to start soundfield recording.");
+      UpdateRecorderStatus();
       IsRecording = false;
 
-      if (!Application.isPlaying)
+      if (!Application.isPlaying) {
         StopTaggedSources();
+      }
+      recorderTargetFilePath = null;
+      recorderRelativeClipPath = null;
     }
   }
 
@@ -179,20 +212,21 @@ public class ResonanceAudioListener : MonoBehaviour {
       return;
     }
 
-    recorderStartTime = GetCurrentRecordDuration(); // store recorded time
+    recorderStartTime = GetCurrentRecordDuration();
     IsRecording = false;
 
-    if (!ResonanceAudio.StopRecording())
+    if (!ResonanceAudio.StopRecording()) {
       Debug.LogError("Failed to stop soundfield recording.");
+      return;
+    }
 
     HasRecordedData = true;
 
     if (!Application.isPlaying) {
       StopTaggedSources();
-      WriteSoundfieldRecordingToFile();
-    } else if (!Application.isEditor) {
-      WriteSoundfieldRecordingToFile();
     }
+
+    WriteSoundfieldRecordingToFile();
   }
 
   /// Stops soundfield recording and saves the recorded data into target file path.
@@ -202,54 +236,30 @@ public class ResonanceAudioListener : MonoBehaviour {
       return;
     }
 
-    string fileName = CreateRecordingFileName();
+    bool writeSucceeded = ResonanceAudio.WriteRecording();
+    UpdateRecorderStatus();
 
+    if (!writeSucceeded) {
+      Debug.LogError("Writing recording failed: " + recorderTargetFilePath +
+                     " (" + RecorderStatus + ").");
+    } else {
 #if UNITY_EDITOR
-    // Save recorded soundfield clips into a temporary folder.
-    string tempFolderPath = FileUtil.GetUniqueTempPathInProject();
-    if (!Directory.Exists(tempFolderPath))
-    {
-      Directory.CreateDirectory(tempFolderPath);
-    }
-    string tempFilePath = Path.Combine(tempFolderPath, fileName);
-    if (!ResonanceAudio.WriteRecording(tempFilePath, recorderSeamless)) {
-      Debug.LogError("Writing recording to temporary location failed: " + tempFilePath);
-      return;
-    }
-
-    // Copy the recorded file as an ambisonic audio clip into project assets.
-    string relativeClipPath = EditorUtility.SaveFilePanelInProject("Save Soundfield Recording", fileName,
-                                                                   "ogg", null);
-    if (relativeClipPath.Length > 0 && File.Exists(tempFilePath)) {
-      string projectFolderPath =
-          Application.dataPath.Substring(0, Application.dataPath.IndexOf("Assets"));
-      string targetFilePath = Path.Combine(projectFolderPath, relativeClipPath);
-      FileUtil.ReplaceFile(tempFilePath, targetFilePath);
       AssetDatabase.Refresh();
-
-      AudioImporter importer = (AudioImporter)AssetImporter.GetAtPath(relativeClipPath);
-      importer.ambisonic = true;
-      AssetDatabase.Refresh();
-    }
-
-    // Cleanup temporary files.
-    if (Directory.Exists(tempFolderPath)) {
-      Directory.Delete(tempFolderPath, true);
-    }
+      AudioImporter importer = (AudioImporter)AssetImporter.GetAtPath(recorderRelativeClipPath);
+      if (importer != null) {
+        importer.ambisonic = true;
+        AssetDatabase.ImportAsset(recorderRelativeClipPath);
+      }
 #else
-    string targetFilePath = Path.Combine(Application.persistentDataPath, fileName);
-    if (!Directory.Exists(Application.persistentDataPath)) {
-      Directory.CreateDirectory(Application.persistentDataPath);
-    }
-    if (!ResonanceAudio.WriteRecording(targetFilePath, recorderSeamless)) {
-      Debug.LogError("Writing recording failed: " + targetFilePath);
-      return;
-    }
-    Debug.Log("Soundfield recording saved to: " + targetFilePath);
+      Debug.Log("Soundfield recording saved to: " + recorderTargetFilePath);
 #endif
+    }
 
+    ReportRecorderStatus();
     HasRecordedData = false;
     recorderStartTime = 0.0;
+    recorderTargetFilePath = null;
+    recorderRelativeClipPath = null;
   }
 
   private static string CreateRecordingFileName() {
@@ -258,12 +268,64 @@ public class ResonanceAudioListener : MonoBehaviour {
 
   // Initialize the sound field recorder with current parameters.
   private bool InitSoundFieldRecorder() {
-    bool result = ResonanceAudio.InitRecording(recorderAmbisonicsOrder, recorderMaxTime);
+    if (!SelectRecordingFilePath()) {
+      return false;
+    }
 
-    if (!result)
+    bool result = ResonanceAudio.InitRecording(recorderTargetFilePath, recorderAmbisonicsOrder,
+                                               recorderSeamless, recorderRingBufferDuration,
+                                               recorderCrossfadeDuration);
+    UpdateRecorderStatus();
+
+    if (!result) {
       Debug.LogError("Failed to initialize soundfield recorder.");
+    }
 
     return result;
+  }
+
+  // Selects the final recording file path before the native recorder starts.
+  private bool SelectRecordingFilePath() {
+    string fileName = CreateRecordingFileName();
+#if UNITY_EDITOR
+    recorderRelativeClipPath =
+        EditorUtility.SaveFilePanelInProject("Save Soundfield Recording", fileName, "ogg", null);
+    if (string.IsNullOrEmpty(recorderRelativeClipPath)) {
+      recorderTargetFilePath = null;
+      return false;
+    }
+
+    string projectFolderPath =
+        Application.dataPath.Substring(0, Application.dataPath.IndexOf("Assets"));
+    recorderTargetFilePath = Path.Combine(projectFolderPath, recorderRelativeClipPath);
+#else
+    if (!Directory.Exists(Application.persistentDataPath)) {
+      Directory.CreateDirectory(Application.persistentDataPath);
+    }
+    recorderTargetFilePath = Path.Combine(Application.persistentDataPath, fileName);
+    recorderRelativeClipPath = null;
+#endif
+    return true;
+  }
+
+  // Updates status fields exposed to scripts and the inspector.
+  private void UpdateRecorderStatus() {
+    RecorderStatus = ResonanceAudio.GetRecordingStatus();
+    DroppedRecordingBufferCount = ResonanceAudio.GetRecordingDroppedBufferCount();
+    RecorderOverflowed = ResonanceAudio.GetRecordingOverflowed();
+  }
+
+  // Reports non-fatal recording conditions to the user.
+  private void ReportRecorderStatus() {
+    if (RecorderStatus == ResonanceAudio.RecordingStatus.ShortRecordingSavedWithoutSeamless) {
+      Debug.LogWarning("Soundfield recording was shorter than the requested crossfade duration " +
+                       "and was saved without seamless looping.");
+    }
+
+    if (RecorderOverflowed || DroppedRecordingBufferCount > 0) {
+      Debug.LogWarning("Soundfield recording dropped " + DroppedRecordingBufferCount +
+                       " buffer(s). The saved file may contain gaps.");
+    }
   }
 
   // Updates the list of the target spatial audio sources to be recorded.

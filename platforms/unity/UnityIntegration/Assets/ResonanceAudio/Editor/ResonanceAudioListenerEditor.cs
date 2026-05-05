@@ -15,7 +15,6 @@
 using UnityEngine;
 using UnityEditor;
 using System.Collections;
-using System.IO;
 
 /// A custom editor for properties on the ResonanceAudioListener script. This appears in the
 /// Inspector window of a ResonanceAudioListener object.
@@ -28,18 +27,20 @@ public class ResonanceAudioListenerEditor : Editor {
   private SerializedProperty recorderSeamless = null;
   private SerializedProperty recorderSourceTag = null;
   private SerializedProperty recorderAmbisonicsOrder = null;
-  private SerializedProperty recorderMaxTime = null;
+  private SerializedProperty recorderRingBufferDuration = null;
+  private SerializedProperty recorderCrossfadeDuration = null;
   private SerializedProperty recorderAutoStart = null;
 
   private GUIContent globalGainDbLabel = new GUIContent("Global Gain (dB)");
   private GUIContent stereoSpeakerModeEnabledLabel = new GUIContent("Enable Stereo Speaker Mode");
   private GUIContent recorderLabel = new GUIContent("Soundfield Recorder",
-     "Soundfield recorder allows pre-baking spatial audio sources into first-order ambisonic " +
+     "Soundfield recorder allows pre-baking spatial audio sources into ambisonic " +
      "soundfield assets to be played back at run time.");
   private GUIContent recorderSeamlessLabel = new GUIContent("Seamless Loop");
   private GUIContent recorderSourceTagLabel = new GUIContent("Source Tag");
   private GUIContent recorderAmbisonicsOrderLabel = new GUIContent("Ambisonics Order");
-  private GUIContent recorderMaxTimeLabel = new GUIContent("Max Recording Time");
+  private GUIContent recorderRingBufferDurationLabel = new GUIContent("Ring Buffer (s)");
+  private GUIContent recorderCrossfadeDurationLabel = new GUIContent("Crossfade (s)");
   private GUIContent recorderAutoStartLabel = new GUIContent("Auto-Record in Play");
 
   // Target listener instance.
@@ -53,7 +54,8 @@ public class ResonanceAudioListenerEditor : Editor {
     recorderSeamless = serializedObject.FindProperty("recorderSeamless");
     recorderSourceTag = serializedObject.FindProperty("recorderSourceTag");
     recorderAmbisonicsOrder = serializedObject.FindProperty("recorderAmbisonicsOrder");
-    recorderMaxTime = serializedObject.FindProperty("recorderMaxTime");
+    recorderRingBufferDuration = serializedObject.FindProperty("recorderRingBufferDuration");
+    recorderCrossfadeDuration = serializedObject.FindProperty("recorderCrossfadeDuration");
     recorderAutoStart = serializedObject.FindProperty("recorderAutoStart");
     listener = (ResonanceAudioListener) target;
   }
@@ -94,12 +96,19 @@ public class ResonanceAudioListenerEditor : Editor {
                                                                    0, 3);
 
       EditorGUILayout.Separator();
-      recorderMaxTime.floatValue = EditorGUILayout.Slider(recorderMaxTimeLabel,
-                                                          recorderMaxTime.floatValue,
-                                                          0.0f, 600.0f);
+      recorderRingBufferDuration.floatValue =
+          EditorGUILayout.Slider(recorderRingBufferDurationLabel,
+                                 recorderRingBufferDuration.floatValue, 0.05f, 10.0f);
 
       EditorGUILayout.Separator();
       EditorGUILayout.PropertyField(recorderSeamless, recorderSeamlessLabel);
+
+      if (recorderSeamless.boolValue) {
+        EditorGUILayout.Separator();
+        recorderCrossfadeDuration.floatValue =
+            EditorGUILayout.Slider(recorderCrossfadeDurationLabel,
+                                   recorderCrossfadeDuration.floatValue, 0.0f, 10.0f);
+      }
 
       EditorGUILayout.Separator();
       EditorGUILayout.PropertyField(recorderAutoStart, recorderAutoStartLabel);
@@ -107,7 +116,7 @@ public class ResonanceAudioListenerEditor : Editor {
 
       EditorGUILayout.Separator();
 
-      EditorGUI.BeginDisabledGroup(recorderMaxTime.floatValue < 1.0f);
+      EditorGUI.BeginDisabledGroup(recorderRingBufferDuration.floatValue <= 0.0f);
       EditorGUILayout.BeginHorizontal();
       GUILayout.Space(15 * EditorGUI.indentLevel);
       if (listener.IsRecording) {
@@ -116,11 +125,13 @@ public class ResonanceAudioListenerEditor : Editor {
           listener.StopSoundfieldRecorder();
         --EditorGUI.indentLevel;
         float duration = (float)listener.GetCurrentRecordDuration();
-        bool exceeded = duration > recorderMaxTime.floatValue;
-        EditorGUILayout.HelpBox(exceeded ? "Max Recording Time reached."
-                                         : "Recording in progress: " +
-                                           duration.ToString("F1") + " seconds.",
-                                exceeded ? MessageType.Warning : MessageType.Info);
+        EditorGUILayout.HelpBox("Recording in progress: " + duration.ToString("F1") + " seconds.",
+                                MessageType.Info);
+        if (listener.RecorderOverflowed || listener.DroppedRecordingBufferCount > 0) {
+          EditorGUILayout.HelpBox("Dropped recording buffers: " +
+                                  listener.DroppedRecordingBufferCount,
+                                  MessageType.Warning);
+        }
         ++EditorGUI.indentLevel;
         EditorGUILayout.EndVertical();
         Repaint();
@@ -132,6 +143,21 @@ public class ResonanceAudioListenerEditor : Editor {
           --EditorGUI.indentLevel;
           EditorGUILayout.HelpBox("The recording will be saved when leaving Play Mode.",
                                   MessageType.Info);
+          ++EditorGUI.indentLevel;
+        }
+        if (listener.RecorderStatus ==
+            ResonanceAudio.RecordingStatus.ShortRecordingSavedWithoutSeamless) {
+          --EditorGUI.indentLevel;
+          EditorGUILayout.HelpBox("Last recording was shorter than the crossfade duration " +
+                                  "and was saved without seamless looping.",
+                                  MessageType.Warning);
+          ++EditorGUI.indentLevel;
+        }
+        if (listener.RecorderOverflowed || listener.DroppedRecordingBufferCount > 0) {
+          --EditorGUI.indentLevel;
+          EditorGUILayout.HelpBox("Last recording dropped " +
+                                  listener.DroppedRecordingBufferCount + " buffer(s).",
+                                  MessageType.Warning);
           ++EditorGUI.indentLevel;
         }
         EditorGUILayout.EndVertical();

@@ -336,6 +336,10 @@ if (MSVC)
 endif (MSVC)
 
 TargetLinkExternal3PStaticLibs(audiopluginresonanceaudio)
+if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+    find_package(Threads REQUIRED)
+    target_link_libraries(audiopluginresonanceaudio Threads::Threads)
+endif ()
 if (MSVC)
     # Embree pulls in WinSock32
     target_link_libraries(audiopluginresonanceaudio wsock32 ws2_32)

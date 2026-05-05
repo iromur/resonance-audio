@@ -4,8 +4,13 @@ EXPORTS
   SetListenerGain
   SetListenerStereoSpeakerMode
   SetRoomProperties
+  InitSoundfieldRecorder
   StartSoundfieldRecorder
-  StopSoundfieldRecorderAndWriteToFile
+  StopSoundfieldRecorder
+  WriteSoundfieldRecordingToFile
+  GetSoundfieldRecorderStatus
+  GetSoundfieldRecorderDroppedBufferCount
+  GetSoundfieldRecorderOverflowed
   InitializeReverbComputer
   ComputeRt60sAndProxyRoom
   UnityGetAudioEffectDefinitions

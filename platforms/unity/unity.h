@@ -17,6 +17,8 @@ limitations under the License.
 #ifndef RESONANCE_AUDIO_PLATFORM_UNITY_UNITY_H_
 #define RESONANCE_AUDIO_PLATFORM_UNITY_UNITY_H_
 
+#include <cstdint>
+
 #include "api/resonance_audio_api.h"
 #include "platforms/common/room_properties.h"
 
@@ -101,8 +103,10 @@ void EXPORT_API SetRoomProperties(RoomProperties* room_properties,
 
 // Initialize the soundfield recorder.
 // Not thread-safe: should be called from a Script instance's Start() or Awake().
-bool EXPORT_API InitSoundfieldRecorder(size_t ambisonics_order,
-                                       float max_recording_time);
+bool EXPORT_API InitSoundfieldRecorder(const char* file_path,
+                                       size_t ambisonics_order, bool seamless,
+                                       float ring_buffer_duration_seconds,
+                                       float crossfade_duration_seconds);
 
 // Starts the soundfield recorder.
 bool EXPORT_API StartSoundfieldRecorder();
@@ -110,9 +114,17 @@ bool EXPORT_API StartSoundfieldRecorder();
 // Stops the soundfield recorder.
 bool EXPORT_API StopSoundfieldRecorder();
 
-// Stops the soundfield recorder and writes the recorded data into file.
-bool EXPORT_API WriteSoundfieldRecordingToFile(const char* file_path,
-                                               bool seamless);
+// Finalizes the soundfield recorder and closes the output file.
+bool EXPORT_API WriteSoundfieldRecordingToFile();
+
+// Gets the current soundfield recorder status.
+int EXPORT_API GetSoundfieldRecorderStatus();
+
+// Gets the number of buffers dropped due to soundfield recorder overflow.
+uint64_t EXPORT_API GetSoundfieldRecorderDroppedBufferCount();
+
+// Gets whether the soundfield recorder has dropped buffers.
+bool EXPORT_API GetSoundfieldRecorderOverflowed();
 
 }  // extern C
 

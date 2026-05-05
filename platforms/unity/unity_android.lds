@@ -9,6 +9,9 @@ VERS_1.0 {
     StartSoundfieldRecorder;
     StopSoundfieldRecorder;
     WriteSoundfieldRecordingToFile;
+    GetSoundfieldRecorderStatus;
+    GetSoundfieldRecorderDroppedBufferCount;
+    GetSoundfieldRecorderOverflowed;
     SetRt60ValuesAndProxyRoomProperties;
 
     UnityGetAudioEffectDefinitions;

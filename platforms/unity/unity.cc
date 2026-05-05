@@ -19,8 +19,9 @@ limitations under the License.
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <memory>
-#include <vector>
+#include <string>
 
 #include "base/audio_buffer.h"
 #include "base/constants_and_types.h"
@@ -49,11 +50,25 @@ constexpr std::array<size_t, 4> kNumRecordingChannelsByAmbisonicsOrder {
   kNumThirdOrderAmbisonicChannels
 };
 
-// Recording time hard limit.
-constexpr float kMaxRecordingTime = 600.0f;
+// Ring buffer duration hard limit. This keeps streaming memory bounded even if
+// Unity passes a large serialized value.
+constexpr float kMaxRingBufferDurationSeconds = 10.0f;
+
+// Seamless crossfade duration hard limit.
+constexpr float kMaxCrossfadeDurationSeconds = 10.0f;
 
 // Record compression quality.
 constexpr float kRecordQuality = 1.0f;
+
+size_t SecondsToBufferCount(float seconds, int sample_rate,
+                            size_t frames_per_buffer) {
+  if (seconds <= 0.0f || sample_rate <= 0 || frames_per_buffer == 0) {
+    return 0;
+  }
+  return static_cast<size_t>(
+      std::ceil((seconds * static_cast<float>(sample_rate)) /
+                static_cast<float>(frames_per_buffer)));
+}
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 
 // Stores the necessary components for the ResonanceAudio system. Methods called
@@ -92,9 +107,6 @@ struct ResonanceAudioSystem {
 
   // Ambisonic soundfield recorder.
   std::unique_ptr<OggVorbisRecorder> soundfield_recorder;
-
-  // Pre-allocated recording buffers.
-  std::vector<std::unique_ptr<AudioBuffer>> record_buffers;
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 };
 
@@ -135,31 +147,15 @@ void ProcessListener(size_t num_frames, float* output) {
 
 #if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   if (resonance_audio_copy->is_recording_soundfield.load()) {
-
-    if (resonance_audio_copy->record_buffers.empty()) {
-      LOG(WARNING) << "No recording buffers left, skipping frame";
+    if (resonance_audio_copy->soundfield_recorder == nullptr) {
       return;
     }
 
-    // Get the next record buffer.
-    auto record_buffer = std::move(resonance_audio_copy->record_buffers.back());
-    resonance_audio_copy->record_buffers.pop_back();
-
-    // Record output into soundfield.
     auto* const resonance_audio_api_impl =
         static_cast<ResonanceAudioApiImpl*>(resonance_audio_copy->api.get());
     const auto* soundfield_buffer =
         resonance_audio_api_impl->GetAmbisonicOutputBuffer();
-    if (soundfield_buffer != nullptr) {
-      CHECK_EQ(num_frames, record_buffer->num_frames());
-      const auto channels = std::min(resonance_audio_copy->num_record_channels,
-                                     soundfield_buffer->num_channels());
-      for (size_t ch = 0; ch < channels; ++ch) {
-        (*record_buffer)[ch] = (*soundfield_buffer)[ch];
-      }
-    }
-    resonance_audio_copy->soundfield_recorder->AddInput(
-        std::move(record_buffer));
+    resonance_audio_copy->soundfield_recorder->AddInput(soundfield_buffer);
   }
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
@@ -323,8 +319,10 @@ void SetRoomProperties(RoomProperties* room_properties, float* rt60s) {
   resonance_audio_copy->api->SetReverbProperties(reverb_properties);
 }
 
-bool InitSoundfieldRecorder(size_t ambisonics_order,
-                            float max_recording_time) {
+bool InitSoundfieldRecorder(const char* file_path, size_t ambisonics_order,
+                            bool seamless,
+                            float ring_buffer_duration_seconds,
+                            float crossfade_duration_seconds) {
 #if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
@@ -337,6 +335,11 @@ bool InitSoundfieldRecorder(size_t ambisonics_order,
     return false;
   }
 
+  if (file_path == nullptr || file_path[0] == '\0') {
+    LOG(ERROR) << "Cannot initialize soundfield recorder without a file path";
+    return false;
+  }
+
   // Determine number of recording channels.
   ambisonics_order = std::min(ambisonics_order,
                               kNumRecordingChannelsByAmbisonicsOrder.size() - 1);
@@ -344,34 +347,44 @@ bool InitSoundfieldRecorder(size_t ambisonics_order,
       kNumRecordingChannelsByAmbisonicsOrder.at(ambisonics_order);
 
   resonance_audio_copy->num_record_channels = num_record_channels;
-  resonance_audio_copy->record_buffers.clear();
-
-  // Determine number of record buffers and allocate.
   const auto frames_per_buffer = resonance_audio_copy->frames_per_buffer;
   const auto sample_rate = resonance_audio_copy->sample_rate;
-  const auto num_record_buffers =
-      size_t(std::min(max_recording_time, kMaxRecordingTime) /
-             (frames_per_buffer / double(sample_rate)));
-
-  if (num_record_buffers == 0) {
-    LOG(ERROR) << "Cannot initialize soundfield recorder with zero recording time";
+  const float clamped_ring_duration = std::min(
+      ring_buffer_duration_seconds, kMaxRingBufferDurationSeconds);
+  const size_t requested_ring_buffer_count =
+      SecondsToBufferCount(clamped_ring_duration, sample_rate,
+                           frames_per_buffer);
+  if (requested_ring_buffer_count == 0) {
+    LOG(ERROR) << "Cannot initialize soundfield recorder with zero ring "
+                  "buffer duration";
     return false;
   }
+  const size_t ring_buffer_capacity =
+      std::max<size_t>(2, requested_ring_buffer_count);
 
-  for (size_t i = 0; i < num_record_buffers; ++i) {
-    resonance_audio_copy->record_buffers.emplace_back(
-        std::make_unique<AudioBuffer>(num_record_channels, frames_per_buffer));
-  }
+  const float clamped_crossfade_duration =
+      std::min(crossfade_duration_seconds, kMaxCrossfadeDurationSeconds);
+  const size_t crossfade_num_buffers =
+      (seamless && clamped_crossfade_duration > 0.0f)
+          ? std::max<size_t>(
+                1, SecondsToBufferCount(clamped_crossfade_duration,
+                                        sample_rate, frames_per_buffer))
+          : 0;
 
   // Create soundfield recorder object.
   resonance_audio_copy->soundfield_recorder.reset(
       new OggVorbisRecorder(sample_rate, num_record_channels,
-                            frames_per_buffer, num_record_buffers));
+                            frames_per_buffer, ring_buffer_capacity,
+                            std::string(file_path), seamless,
+                            crossfade_num_buffers));
 
   return true;
 #else
+  static_cast<void>(file_path);
   static_cast<void>(ambisonics_order);
-  static_cast<void>(max_recording_time);
+  static_cast<void>(seamless);
+  static_cast<void>(ring_buffer_duration_seconds);
+  static_cast<void>(crossfade_duration_seconds);
   LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
   return false;
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
@@ -390,17 +403,15 @@ bool StartSoundfieldRecorder() {
     return false;
   }
 
-  if (resonance_audio_copy->record_buffers.empty()) {
-    LOG(ERROR) << "Recording buffers not initialized or none left, call "
-                  "InitSoundfieldRecorder() first";
-    return false;
-  }
-
-  if (resonance_audio_copy->is_recording_soundfield.exchange(true)) {
+  if (resonance_audio_copy->is_recording_soundfield.load()) {
     LOG(ERROR) << "Another soundfield recording already in progress";
     return false;
   }
 
+  if (!resonance_audio_copy->soundfield_recorder->Start(kRecordQuality)) {
+    return false;
+  }
+  resonance_audio_copy->is_recording_soundfield.store(true);
   return true;
 #else
   LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
@@ -420,6 +431,9 @@ bool StopSoundfieldRecorder() {
     return false;
   }
 
+  if (resonance_audio_copy->soundfield_recorder != nullptr) {
+    resonance_audio_copy->soundfield_recorder->Stop();
+  }
   return true;
 #else
   LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
@@ -427,8 +441,7 @@ bool StopSoundfieldRecorder() {
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
 }
 
-bool WriteSoundfieldRecordingToFile(const char* file_path,
-                                    bool seamless) {
+bool WriteSoundfieldRecordingToFile() {
 #if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
@@ -443,18 +456,50 @@ bool WriteSoundfieldRecordingToFile(const char* file_path,
 
   // Stop recording just in case.
   resonance_audio_copy->is_recording_soundfield.store(false);
+  return resonance_audio_copy->soundfield_recorder->Finalize();
+#else
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return false;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+}
 
-  if (file_path == nullptr) {
-    resonance_audio_copy->soundfield_recorder->Reset();
+int GetSoundfieldRecorderStatus() {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr ||
+      resonance_audio_copy->soundfield_recorder == nullptr) {
+    return static_cast<int>(OggVorbisRecorder::StatusCode::kInvalidState);
+  }
+  return static_cast<int>(resonance_audio_copy->soundfield_recorder->status());
+#else
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return 9;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+}
+
+uint64_t GetSoundfieldRecorderDroppedBufferCount() {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr ||
+      resonance_audio_copy->soundfield_recorder == nullptr) {
+    return 0;
+  }
+  return resonance_audio_copy->soundfield_recorder->dropped_buffer_count();
+#else
+  LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
+  return 0;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+}
+
+bool GetSoundfieldRecorderOverflowed() {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr ||
+      resonance_audio_copy->soundfield_recorder == nullptr) {
     return false;
   }
-
-  resonance_audio_copy->soundfield_recorder->WriteToFile(
-      file_path, kRecordQuality, seamless);
-  return true;
+  return resonance_audio_copy->soundfield_recorder->overflowed();
 #else
-  static_cast<void>(file_path);
-  static_cast<void>(seamless);
   LOG(ERROR) << "Soundfield recording support is not enabled in this build.";
   return false;
 #endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)

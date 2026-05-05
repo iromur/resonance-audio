@@ -17,7 +17,12 @@ limitations under the License.
 #ifndef RESONANCE_AUDIO_UTILS_OGG_VORBIS_RECORDER_H_
 #define RESONANCE_AUDIO_UTILS_OGG_VORBIS_RECORDER_H_
 
+#include <atomic>
+#include <cstdint>
+#include <deque>
 #include <memory>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "base/audio_buffer.h"
@@ -31,33 +36,87 @@ namespace vraudio {
 
 class OggVorbisRecorder {
  public:
-  // Constructs a new recorder with given sampling rate and number of channels.
+  enum class StatusCode {
+    kOk = 0,
+    kRecording = 1,
+    kStopped = 2,
+    kFinalized = 3,
+    kOverflow = 4,
+    kFileOpenFailed = 5,
+    kEncoderError = 6,
+    kNoData = 7,
+    kShortRecordingSavedWithoutSeamless = 8,
+    kInvalidState = 9,
+  };
 
+  // Constructs a new recorder with given sampling rate and number of channels,
+  // writing directly to |file_path| once started.
   OggVorbisRecorder(int sample_rate_hz, size_t num_channels, size_t num_frames,
-                    size_t max_num_buffers);
+                    size_t ring_buffer_capacity,
+                    const std::string& file_path, bool seamless,
+                    size_t crossfade_num_buffers);
 
-  // Adds next input buffer at the end of the record data.
+  ~OggVorbisRecorder();
+
+  // Initializes the encoder and starts the worker thread.
   //
-  // @param input_buffer Next audio buffer to be recorded.
-  void AddInput(std::unique_ptr<AudioBuffer> input_buffer);
-
-  // Flushes the record data.
-  void Reset();
-
-  // Writes the current record data into a file and resets the recorder.
-  //
-  // @param file_path Full path of the file to be recorded into.
   // @param quality Compression quality of the record. The usable range is from
   //     -0.1 (lowest quality, smallest file) to 1.0 (highest quality, largest
   //     file).
-  // @param seamless True to record seamlessly for looping. Note that this
-  //     option will truncate the record length by |num_frames_| samples.
-  // @return False if fails to successfully write data into |file_path|.
-  bool WriteToFile(const std::string& file_path, float quality, bool seamless);
+  // @return False if the encoder cannot initialize or the recorder is already
+  //     active.
+  bool Start(float quality);
+
+  // Adds next input buffer to the recording ring. This method is intended to be
+  // called from the audio thread. If the worker thread falls behind, the buffer
+  // is dropped and |dropped_buffer_count| is incremented.
+  //
+  // @param input_buffer Next audio buffer to be recorded.
+  void AddInput(const AudioBuffer* input_buffer);
+
+  // Stops accepting input buffers.
+  void Stop();
+
+  // Finalizes the stream and closes the output file.
+  //
+  // @return False if the worker thread encountered an encoder or file error.
+  bool Finalize();
+
+  // Stops any active worker and clears in-memory state.
+  void Reset();
+
+  // Returns the current recorder status.
+  StatusCode status() const;
+
+  // Returns the total number of buffers dropped due to ring overflow.
+  uint64_t dropped_buffer_count() const;
+
+  // Returns whether the input ring has overflowed since the last Start().
+  bool overflowed() const;
 
  private:
-  // Helper method to make record data seamless.
-  void MakeSeamless();
+  // Copies one input buffer into a preallocated ring slot.
+  void CopyInputToRingBuffer(const AudioBuffer* input_buffer,
+                             AudioBuffer* ring_buffer) const;
+
+  // Worker thread entry point.
+  void WorkerLoop();
+
+  // Copies the next available ring buffer into |output_buffer|.
+  bool TryPopRingBuffer(AudioBuffer* output_buffer);
+
+  // Processes a copied input buffer on the worker thread.
+  bool ProcessBuffer(const AudioBuffer& input_buffer);
+
+  // Completes the seamless tail, flushes the encoder, and updates status.
+  bool FinishEncoding();
+
+  // Encodes a single buffer into the Vorbis stream.
+  bool EncodeBuffer(const AudioBuffer& input_buffer);
+
+  // Makes a heap-owned copy of |input_buffer| for the seamless caches.
+  std::unique_ptr<AudioBuffer> CloneBuffer(
+      const AudioBuffer& input_buffer) const;
 
   // Record sampling rate.
   const int sample_rate_hz_;
@@ -68,21 +127,69 @@ class OggVorbisRecorder {
   // Record number of frames per buffer.
   const size_t num_frames_;
 
-  // Maximum number of input buffers allowed to record.
-  const size_t max_num_buffers_;
+  // Maximum number of buffers that can be queued between the audio thread and
+  // worker thread.
+  const size_t ring_buffer_capacity_;
 
-  // Record data that is stored as a list of planar audio buffers.
-  std::vector<std::unique_ptr<AudioBuffer>> data_;
+  // Final output path opened by Start().
+  const std::string file_path_;
+
+  // True if the final buffers should be crossfaded with the first buffers.
+  const bool seamless_;
+
+  // Number of full audio buffers to keep for the seamless crossfade.
+  const size_t crossfade_num_buffers_;
+
+  // Preallocated single-producer/single-consumer ring buffers.
+  std::vector<std::unique_ptr<AudioBuffer>> ring_buffers_;
+
+  // Monotonic ring counters used by the audio thread and worker thread.
+  std::atomic<size_t> write_counter_;
+  std::atomic<size_t> read_counter_;
+
+  // Number of AddInput calls currently copying into the ring.
+  std::atomic<size_t> active_input_writers_;
+
+  // True while AddInput should accept buffers.
+  std::atomic<bool> accepting_input_;
+
+  // True once the worker has completed.
+  std::atomic<bool> worker_finished_;
+
+  // Worker result returned by Finalize().
+  std::atomic<bool> worker_result_;
+
+  // Current status exposed to Unity.
+  std::atomic<int> status_;
+
+  // Ring overflow status exposed to Unity.
+  std::atomic<uint64_t> dropped_buffer_count_;
+  std::atomic<bool> overflowed_;
+
+  // Worker thread that performs Vorbis encoding.
+  std::thread worker_thread_;
 
   // Temporary vector to extract pointers to planar channels in an
   // |AudioBuffer|.
   std::vector<const float*> temp_data_channel_ptrs_;
 
+  // Worker-owned copy of the current ring buffer.
+  AudioBuffer worker_buffer_;
+
+  // First buffers cached for seamless loop finalization.
+  std::deque<std::unique_ptr<AudioBuffer>> first_buffers_;
+
+  // Tail buffers that have not yet been encoded because they may need the
+  // seamless end crossfade.
+  std::deque<std::unique_ptr<AudioBuffer>> tail_buffers_;
+
+  // Number of input buffers processed by the worker.
+  uint64_t num_processed_buffers_;
+
   // Buffer crossfader that is used to create seamless loop.
   BufferCrossfader crossfader_;
 
   // Temporary buffer to store the crossfaded output.
-
   AudioBuffer crossfade_buffer_;
 
   // OGG Vorbis encoder to write record data into file in compressed format.

@@ -17,7 +17,6 @@ using UnityEngine.Audio;
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Runtime.InteropServices;
 
 
@@ -30,6 +29,20 @@ using System.Runtime.InteropServices;
 /// the audio system. Native functions of the system can only be called through this class to
 /// preserve the internal system functionality. Public function calls are *not* thread-safe.
 public static class ResonanceAudio {
+  /// Soundfield recording status values mirrored from the native plugin.
+  public enum RecordingStatus {
+    Ok = 0,
+    Recording = 1,
+    Stopped = 2,
+    Finalized = 3,
+    Overflow = 4,
+    FileOpenFailed = 5,
+    EncoderError = 6,
+    NoData = 7,
+    ShortRecordingSavedWithoutSeamless = 8,
+    InvalidState = 9,
+  }
+
   /// Audio listener transform.
   public static Transform ListenerTransform {
     get {
@@ -108,8 +121,11 @@ public static class ResonanceAudio {
 
   /// Initalizes soundfield recording.
   /// @note This should only be called from the main Unity thread.
-  public static bool InitRecording(int ambisonicsOrder, float maxRecordingTime) {
-    return InitSoundfieldRecorder(ambisonicsOrder, maxRecordingTime);
+  public static bool InitRecording(string filePath, int ambisonicsOrder, bool seamless,
+                                   float ringBufferDurationSeconds,
+                                   float crossfadeDurationSeconds) {
+    return InitSoundfieldRecorder(filePath, ambisonicsOrder, seamless, ringBufferDurationSeconds,
+                                  crossfadeDurationSeconds);
   }
 
   /// Starts soundfield recording.
@@ -123,10 +139,25 @@ public static class ResonanceAudio {
     return StopSoundfieldRecorder();
   }
 
-  /// Stops soundfield recording and saves it into target file path.
+  /// Finalizes soundfield recording and closes the output file.
   /// @note This should only be called from the main Unity thread.
-  public static bool WriteRecording(string filePath, bool seamless) {
-    return WriteSoundfieldRecordingToFile(filePath, seamless);
+  public static bool WriteRecording() {
+    return WriteSoundfieldRecordingToFile();
+  }
+
+  /// Gets the current soundfield recording status.
+  public static RecordingStatus GetRecordingStatus() {
+    return (RecordingStatus)GetSoundfieldRecorderStatus();
+  }
+
+  /// Gets the number of soundfield recording buffers dropped due to overflow.
+  public static ulong GetRecordingDroppedBufferCount() {
+    return GetSoundfieldRecorderDroppedBufferCount();
+  }
+
+  /// Gets whether the soundfield recorder has dropped buffers.
+  public static bool GetRecordingOverflowed() {
+    return GetSoundfieldRecorderOverflowed();
   }
 
   /// Initializes the reverb computer.
@@ -437,16 +468,33 @@ public static class ResonanceAudio {
 
   // Soundfield recorder handlers.
   [DllImport(pluginName)]
-  private static extern bool InitSoundfieldRecorder(int ambisonicsOrder, float maxRecordingTime);
+  [return: MarshalAs(UnmanagedType.I1)]
+  private static extern bool InitSoundfieldRecorder(string filePath, int ambisonicsOrder,
+                                                    [MarshalAs(UnmanagedType.I1)] bool seamless,
+                                                    float ringBufferDurationSeconds,
+                                                    float crossfadeDurationSeconds);
 
   [DllImport(pluginName)]
+  [return: MarshalAs(UnmanagedType.I1)]
   private static extern bool StartSoundfieldRecorder();
 
   [DllImport(pluginName)]
+  [return: MarshalAs(UnmanagedType.I1)]
   private static extern bool StopSoundfieldRecorder();
 
   [DllImport(pluginName)]
-  private static extern bool WriteSoundfieldRecordingToFile(string filePath, bool seamless);
+  [return: MarshalAs(UnmanagedType.I1)]
+  private static extern bool WriteSoundfieldRecordingToFile();
+
+  [DllImport(pluginName)]
+  private static extern int GetSoundfieldRecorderStatus();
+
+  [DllImport(pluginName)]
+  private static extern ulong GetSoundfieldRecorderDroppedBufferCount();
+
+  [DllImport(pluginName)]
+  [return: MarshalAs(UnmanagedType.I1)]
+  private static extern bool GetSoundfieldRecorderOverflowed();
 
 #if UNITY_EDITOR
   // Reverb computer handlers.
