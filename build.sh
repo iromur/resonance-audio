@@ -167,6 +167,8 @@ esac
 
 if echo "${BUILD_TARGET}" | grep -q "TESTS"; then
     cmake --build . --config "${PROFILE}" -- "${BUILD_FLAGS[@]}"
+elif [ "${PROFILE}" = "Release" ]; then
+    cmake --build . --config "${PROFILE}" --target install/strip -- "${BUILD_FLAGS[@]}"
 else
     cmake --build . --config "${PROFILE}" --target install -- "${BUILD_FLAGS[@]}"
 fi
