@@ -101,6 +101,32 @@ void EXPORT_API SetListenerStereoSpeakerMode(bool enable_stereo_speaker_mode);
 void EXPORT_API SetRoomProperties(RoomProperties* room_properties,
                                   float* rt60s);
 
+// Creates a native AmbiX Ogg/Vorbis player.
+int EXPORT_API CreateResonanceAmbisonicsPlayer(const char* file_path);
+
+// Destroys a native AmbiX Ogg/Vorbis player.
+void EXPORT_API DestroyResonanceAmbisonicsPlayer(int player_id);
+
+// Starts, stops, or rewinds a native AmbiX Ogg/Vorbis player.
+void EXPORT_API ResonanceAmbisonicsPlayerPlay(int player_id);
+void EXPORT_API ResonanceAmbisonicsPlayerStop(int player_id);
+void EXPORT_API ResonanceAmbisonicsPlayerRewind(int player_id);
+
+// Updates timeline, looping, speed, and gain parameters of a native player.
+void EXPORT_API ResonanceAmbisonicsPlayerSetPlayback(
+    int player_id, float start_time_seconds, float end_time_seconds,
+    float playback_speed, bool loop, float volume);
+
+// Updates the source rotation of a native player.
+void EXPORT_API ResonanceAmbisonicsPlayerSetRotation(int player_id, float qx,
+                                                     float qy, float qz,
+                                                     float qw);
+
+// Gets stream metadata for a native player.
+float EXPORT_API ResonanceAmbisonicsPlayerGetDuration(int player_id);
+int EXPORT_API ResonanceAmbisonicsPlayerGetChannelCount(int player_id);
+int EXPORT_API ResonanceAmbisonicsPlayerGetSampleRate(int player_id);
+
 // Initialize the soundfield recorder.
 // Not thread-safe: should be called from a Script instance's Start() or Awake().
 bool EXPORT_API InitSoundfieldRecorder(const char* file_path,

@@ -5,6 +5,16 @@ VERS_1.0 {
     SetListenerGain;
     SetListenerStereoSpeakerMode;
     SetRoomProperties;
+    CreateResonanceAmbisonicsPlayer;
+    DestroyResonanceAmbisonicsPlayer;
+    ResonanceAmbisonicsPlayerPlay;
+    ResonanceAmbisonicsPlayerStop;
+    ResonanceAmbisonicsPlayerRewind;
+    ResonanceAmbisonicsPlayerSetPlayback;
+    ResonanceAmbisonicsPlayerSetRotation;
+    ResonanceAmbisonicsPlayerGetDuration;
+    ResonanceAmbisonicsPlayerGetChannelCount;
+    ResonanceAmbisonicsPlayerGetSampleRate;
     InitSoundfieldRecorder;
     StartSoundfieldRecorder;
     StopSoundfieldRecorder;

@@ -60,6 +60,8 @@ set(RA_SOURCES
         ${RA_SOURCE_DIR}/ambisonics/utils.h
         ${RA_SOURCE_DIR}/api/binaural_surround_renderer.cc
         ${RA_SOURCE_DIR}/api/binaural_surround_renderer.h
+        ${RA_SOURCE_DIR}/api/resonance_ambisonics_player.cc
+        ${RA_SOURCE_DIR}/api/resonance_ambisonics_player.h
         ${RA_SOURCE_DIR}/api/resonance_audio_api.cc
         ${RA_SOURCE_DIR}/api/resonance_audio_api.h
         ${RA_SOURCE_DIR}/base/aligned_allocator.h
@@ -236,6 +238,7 @@ if (BUILD_RESONANCE_AUDIO_API)
 
     set(RA_PUBLIC_HEADERS
             ${RA_SOURCE_DIR}/api/binaural_surround_renderer.h
+            ${RA_SOURCE_DIR}/api/resonance_ambisonics_player.h
             ${RA_SOURCE_DIR}/api/resonance_audio_api.h
             )
     install(FILES ${RA_PUBLIC_HEADERS}
@@ -283,6 +286,7 @@ if (BUILD_RESONANCE_AUDIO_TESTS)
             ${RA_SOURCE_DIR}/dsp/utils_test.cc
             ${RA_SOURCE_DIR}/graph/ambisonic_mixing_encoder_node_test.cc
             ${RA_SOURCE_DIR}/graph/binaural_surround_renderer_impl_test.cc
+            ${RA_SOURCE_DIR}/api/resonance_ambisonics_player_test.cc
             ${RA_SOURCE_DIR}/graph/occlusion_node_test.cc
             ${RA_SOURCE_DIR}/graph/gain_mixer_node_test.cc
             ${RA_SOURCE_DIR}/graph/gain_node_test.cc

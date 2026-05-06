@@ -160,6 +160,60 @@ public static class ResonanceAudio {
     return GetSoundfieldRecorderOverflowed();
   }
 
+  /// Creates a native AmbiX Ogg/Vorbis player.
+  public static int CreateAmbisonicsPlayer(string filePath) {
+    return CreateResonanceAmbisonicsPlayer(filePath);
+  }
+
+  /// Destroys a native AmbiX Ogg/Vorbis player.
+  public static void DestroyAmbisonicsPlayer(int playerId) {
+    DestroyResonanceAmbisonicsPlayer(playerId);
+  }
+
+  /// Starts a native AmbiX Ogg/Vorbis player.
+  public static void PlayAmbisonicsPlayer(int playerId) {
+    ResonanceAmbisonicsPlayerPlay(playerId);
+  }
+
+  /// Stops a native AmbiX Ogg/Vorbis player.
+  public static void StopAmbisonicsPlayer(int playerId) {
+    ResonanceAmbisonicsPlayerStop(playerId);
+  }
+
+  /// Rewinds a native AmbiX Ogg/Vorbis player.
+  public static void RewindAmbisonicsPlayer(int playerId) {
+    ResonanceAmbisonicsPlayerRewind(playerId);
+  }
+
+  /// Updates playback controls of a native AmbiX Ogg/Vorbis player.
+  public static void UpdateAmbisonicsPlayerPlayback(
+      int playerId, float startTime, float endTime, float playbackSpeed, bool loop,
+      float volume) {
+    ResonanceAmbisonicsPlayerSetPlayback(playerId, startTime, endTime, playbackSpeed, loop,
+                                         volume);
+  }
+
+  /// Updates rotation of a native AmbiX Ogg/Vorbis player.
+  public static void UpdateAmbisonicsPlayerRotation(int playerId, Quaternion rotation) {
+    ResonanceAmbisonicsPlayerSetRotation(playerId, rotation.x, rotation.y, rotation.z,
+                                         rotation.w);
+  }
+
+  /// Gets stream duration for a native AmbiX Ogg/Vorbis player.
+  public static float GetAmbisonicsPlayerDuration(int playerId) {
+    return ResonanceAmbisonicsPlayerGetDuration(playerId);
+  }
+
+  /// Gets stream channel count for a native AmbiX Ogg/Vorbis player.
+  public static int GetAmbisonicsPlayerChannelCount(int playerId) {
+    return ResonanceAmbisonicsPlayerGetChannelCount(playerId);
+  }
+
+  /// Gets stream sample rate for a native AmbiX Ogg/Vorbis player.
+  public static int GetAmbisonicsPlayerSampleRate(int playerId) {
+    return ResonanceAmbisonicsPlayerGetSampleRate(playerId);
+  }
+
   /// Initializes the reverb computer.
   /// @note This should only be called from the main Unity thread.
   public static void InitializeReverbComputer(float[] vertices, int[] triangles,
@@ -495,6 +549,40 @@ public static class ResonanceAudio {
   [DllImport(pluginName)]
   [return: MarshalAs(UnmanagedType.I1)]
   private static extern bool GetSoundfieldRecorderOverflowed();
+
+  // Ambisonics player handlers.
+  [DllImport(pluginName)]
+  private static extern int CreateResonanceAmbisonicsPlayer(string filePath);
+
+  [DllImport(pluginName)]
+  private static extern void DestroyResonanceAmbisonicsPlayer(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern void ResonanceAmbisonicsPlayerPlay(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern void ResonanceAmbisonicsPlayerStop(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern void ResonanceAmbisonicsPlayerRewind(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern void ResonanceAmbisonicsPlayerSetPlayback(
+      int playerId, float startTime, float endTime, float playbackSpeed,
+      [MarshalAs(UnmanagedType.I1)] bool loop, float volume);
+
+  [DllImport(pluginName)]
+  private static extern void ResonanceAmbisonicsPlayerSetRotation(
+      int playerId, float qx, float qy, float qz, float qw);
+
+  [DllImport(pluginName)]
+  private static extern float ResonanceAmbisonicsPlayerGetDuration(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern int ResonanceAmbisonicsPlayerGetChannelCount(int playerId);
+
+  [DllImport(pluginName)]
+  private static extern int ResonanceAmbisonicsPlayerGetSampleRate(int playerId);
 
 #if UNITY_EDITOR
   // Reverb computer handlers.

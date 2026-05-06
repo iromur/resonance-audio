@@ -237,7 +237,8 @@ elseif (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
             ${LIBVORBIS_SOURCE_DIR}/lib/sharedbook.c
             ${LIBVORBIS_SOURCE_DIR}/lib/lookup.c
             ${LIBVORBIS_SOURCE_DIR}/lib/bitrate.c
-            ${LIBVORBIS_SOURCE_DIR}/lib/vorbisenc.c)
+            ${LIBVORBIS_SOURCE_DIR}/lib/vorbisenc.c
+            ${LIBVORBIS_SOURCE_DIR}/lib/vorbisfile.c)
     add_library(OggVorbisCodecObj OBJECT ${RA_UNITY_OGG_VORBIS_CODEC_SOURCES})
     set_target_properties(OggVorbisCodecObj PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(OggVorbisCodecObj PRIVATE
@@ -257,6 +258,8 @@ if (RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
     set(RA_OGG_RECORDER_SOURCES
             ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.cc
             ${RA_SOURCE_DIR}/utils/ogg_vorbis_recorder.h
+            ${RA_SOURCE_DIR}/utils/ogg_vorbis_audio_stream.cc
+            ${RA_SOURCE_DIR}/utils/ogg_vorbis_audio_stream.h
             ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.cc
             ${RA_SOURCE_DIR}/utils/vorbis_stream_encoder.h
             )

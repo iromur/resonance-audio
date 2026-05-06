@@ -20,9 +20,13 @@ limitations under the License.
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
+#include "api/resonance_ambisonics_player.h"
 #include "base/audio_buffer.h"
 #include "base/constants_and_types.h"
 #include "base/logging.h"
@@ -30,6 +34,7 @@ limitations under the License.
 #include "graph/resonance_audio_api_impl.h"
 #include "platforms/common/room_effects_utils.h"
 #if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+#include "utils/ogg_vorbis_audio_stream.h"
 #include "utils/ogg_vorbis_recorder.h"
 #endif
 
@@ -90,6 +95,12 @@ struct ResonanceAudioSystem {
   // ResonanceAudio API instance to communicate with the internal system.
   std::unique_ptr<ResonanceAudioApi> api;
 
+  // AmbiX file players that feed ambisonic source buffers into |api|.
+  std::mutex ambisonics_players_mutex;
+  std::unordered_map<int, std::shared_ptr<ResonanceAmbisonicsPlayer>>
+      ambisonics_players;
+  std::atomic<int> next_ambisonics_player_id{1};
+
   // Default room properties, which effectively disable the room effects.
   ReflectionProperties null_reflection_properties;
   ReverbProperties null_reverb_properties;
@@ -114,6 +125,22 @@ struct ResonanceAudioSystem {
 // API.
 static std::shared_ptr<ResonanceAudioSystem> resonance_audio = nullptr;
 
+std::shared_ptr<ResonanceAmbisonicsPlayer> GetAmbisonicsPlayer(
+    int player_id) {
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(
+      resonance_audio_copy->ambisonics_players_mutex);
+  const auto player_itr =
+      resonance_audio_copy->ambisonics_players.find(player_id);
+  if (player_itr == resonance_audio_copy->ambisonics_players.end()) {
+    return nullptr;
+  }
+  return player_itr->second;
+}
+
 }  // namespace
 
 void Initialize(int sample_rate, size_t num_channels,
@@ -133,6 +160,20 @@ void ProcessListener(size_t num_frames, float* output) {
   auto resonance_audio_copy = resonance_audio;
   if (resonance_audio_copy == nullptr) {
     return;
+  }
+
+  std::vector<std::shared_ptr<ResonanceAmbisonicsPlayer>> ambisonics_players;
+  {
+    std::lock_guard<std::mutex> lock(
+        resonance_audio_copy->ambisonics_players_mutex);
+    ambisonics_players.reserve(
+        resonance_audio_copy->ambisonics_players.size());
+    for (const auto& player : resonance_audio_copy->ambisonics_players) {
+      ambisonics_players.push_back(player.second);
+    }
+  }
+  for (const auto& player : ambisonics_players) {
+    player->Process(num_frames);
   }
 
   if (!resonance_audio_copy->api->FillInterleavedOutputBuffer(
@@ -317,6 +358,110 @@ void SetRoomProperties(RoomProperties* room_properties, float* rt60s) {
                 rt60s, room_properties->reverb_brightness,
                 room_properties->reverb_time, room_properties->reverb_gain);
   resonance_audio_copy->api->SetReverbProperties(reverb_properties);
+}
+
+int CreateResonanceAmbisonicsPlayer(const char* file_path) {
+#if defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr || file_path == nullptr ||
+      file_path[0] == '\0') {
+    return ResonanceAudioApi::kInvalidSourceId;
+  }
+
+  std::unique_ptr<OggVorbisAudioStream> stream =
+      OggVorbisAudioStream::Create(file_path);
+  if (stream == nullptr) {
+    return ResonanceAudioApi::kInvalidSourceId;
+  }
+
+  std::shared_ptr<ResonanceAmbisonicsPlayer> player(
+      new ResonanceAmbisonicsPlayer(resonance_audio_copy->api.get(),
+                                    resonance_audio_copy->frames_per_buffer,
+                                    resonance_audio_copy->sample_rate));
+  if (!player->Load(std::move(stream))) {
+    return ResonanceAudioApi::kInvalidSourceId;
+  }
+
+  const int player_id =
+      resonance_audio_copy->next_ambisonics_player_id.fetch_add(1);
+  {
+    std::lock_guard<std::mutex> lock(
+        resonance_audio_copy->ambisonics_players_mutex);
+    resonance_audio_copy->ambisonics_players[player_id] = player;
+  }
+  return player_id;
+#else
+  static_cast<void>(file_path);
+  LOG(ERROR) << "Ambisonics player support requires Ogg/Vorbis support.";
+  return ResonanceAudioApi::kInvalidSourceId;
+#endif  // defined(RA_UNITY_ENABLE_SOUNDFIELD_RECORDING)
+}
+
+void DestroyResonanceAmbisonicsPlayer(int player_id) {
+  auto resonance_audio_copy = resonance_audio;
+  if (resonance_audio_copy == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(
+      resonance_audio_copy->ambisonics_players_mutex);
+  resonance_audio_copy->ambisonics_players.erase(player_id);
+}
+
+void ResonanceAmbisonicsPlayerPlay(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  if (player != nullptr) {
+    player->Play();
+  }
+}
+
+void ResonanceAmbisonicsPlayerStop(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  if (player != nullptr) {
+    player->Stop();
+  }
+}
+
+void ResonanceAmbisonicsPlayerRewind(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  if (player != nullptr) {
+    player->Rewind();
+  }
+}
+
+void ResonanceAmbisonicsPlayerSetPlayback(
+    int player_id, float start_time_seconds, float end_time_seconds,
+    float playback_speed, bool loop, float volume) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  if (player != nullptr) {
+    player->SetStartTime(start_time_seconds);
+    player->SetEndTime(end_time_seconds);
+    player->SetPlaybackSpeed(playback_speed);
+    player->SetLoop(loop);
+    player->SetVolume(volume);
+  }
+}
+
+void ResonanceAmbisonicsPlayerSetRotation(int player_id, float qx, float qy,
+                                          float qz, float qw) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  if (player != nullptr) {
+    player->SetRotation(qx, qy, qz, qw);
+  }
+}
+
+float ResonanceAmbisonicsPlayerGetDuration(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  return player == nullptr ? 0.0f : player->duration();
+}
+
+int ResonanceAmbisonicsPlayerGetChannelCount(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  return player == nullptr ? 0 : static_cast<int>(player->num_channels());
+}
+
+int ResonanceAmbisonicsPlayerGetSampleRate(int player_id) {
+  auto player = GetAmbisonicsPlayer(player_id);
+  return player == nullptr ? 0 : player->sample_rate_hz();
 }
 
 bool InitSoundfieldRecorder(const char* file_path, size_t ambisonics_order,
